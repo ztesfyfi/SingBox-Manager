@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/configapply"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/portscan"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
@@ -20,7 +21,9 @@ func NewWithKey(db *sql.DB,key []byte)http.Handler{
 	a:=&API{db:db,singbox:singbox.New(),nodes:repo,scanListeners:portscan.Scan}
 	configPath:=os.Getenv("SINGBOX_MANAGER_CORE_CONFIG")
 	if configPath=="" { configPath="/etc/singbox-manager/sing-box.json" }
-	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:portscan.Scan,configPath:configPath}
+	coreRuntime:=configapply.NewSystemdRuntime(configPath)
+	applyTransaction:=&configapply.Transaction{Validator:coreRuntime,Activator:coreRuntime,Health:coreRuntime}
+	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:portscan.Scan,configPath:configPath,applyTransaction:applyTransaction}
 	auth:=newAuthAPI(db);mux:=http.NewServeMux()
 	mux.HandleFunc("GET /api/health",a.health)
 	mux.HandleFunc("GET /api/auth/status",auth.status)
