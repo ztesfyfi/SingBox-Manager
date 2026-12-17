@@ -67,3 +67,17 @@
 - 故意提供无效配置时，正式配置保持不变；替换后模拟健康检查失败时能恢复备份。
 - 纯客户端 entry 修改不重启 sing-box；真实 inbound 修改才触发安全应用事务。
 - 任何失败或回滚失败都有明确状态和审计记录。
+
+
+## 独立 systemd 核心服务与受控应用
+
+仓库提供以下独立部署单元：
+- `deploy/systemd/singbox-manager-core.service`：只运行 SingBox-Manager 管理的 sing-box 核心，固定读取 `/etc/singbox-manager/sing-box.json`，不接管系统 `sing-box.service` 或 Hiddify。
+- `deploy/systemd/singbox-manager.service`：管理 API 使用独立低权限用户运行，默认只监听 `127.0.0.1:8080`。
+- `deploy/polkit/50-singbox-manager-core.rules`：只允许 `singbox-manager` 用户重启 `singbox-manager-core.service`，不授予其他 unit 的管理权限。
+
+安装前必须由管理员创建 `singbox-manager` 与 `singbox-core` 系统用户/组，并将核心配置目录设置为 API 用户可写、核心组可读。初始配置文件必须存在，建议使用不含入站的最小合法 sing-box 配置，属主 `singbox-manager`、属组 `singbox-core`、权限 `0640`。核心服务以 `singbox-core` 运行，API 用户加入 `singbox-core` 附加组。
+
+配置预览接口会返回当前活动配置的 SHA-256。应用接口必须携带该摘要作为 `expected_sha256`，防止预览后被外部修改的配置遭覆盖。应用过程只会调用固定的 `singbox-manager-core.service`；验证、原子替换、重启和健康检查失败时恢复备份。原配置的属主、属组和权限会在原子替换时保留。
+
+注意：首次部署需要先按部署说明安装 sing-box、系统用户/组、polkit 规则及两个 unit，再启用核心服务。缺少 polkit 授权或专属 unit 时，应用会失败并触发配置回滚；不会回退到重启系统通用 sing-box 服务，更不会操作 Hiddify。
