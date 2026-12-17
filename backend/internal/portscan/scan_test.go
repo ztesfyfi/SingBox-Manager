@@ -21,7 +21,8 @@ func TestConflictsRespectsSocketOverlap(t *testing.T){
 		{Protocol:"udp",Address:"0.0.0.0",Port:443,Process:"dns",PID:3},
 	}
 	if got:=Conflicts("192.0.2.10",443,"tcp",false,listeners);len(got)!=1||got[0].Process!="caddy"{t.Fatalf("IPv4 wildcard conflicts=%#v",got)}
-	if got:=Conflicts("2001:db8::10",443,"tcp",false,listeners);len(got)!=2{t.Fatalf("specific IPv6 conflicts=%#v",got)}
+	if got:=Conflicts("2001:db8::10",443,"tcp",false,listeners);len(got)!=1||got[0].Process!="other"{t.Fatalf("specific IPv6 conflicts=%#v",got)}
 	if got:=Conflicts("192.0.2.10",443,"udp",false,listeners);len(got)!=1||got[0].Process!="dns"{t.Fatalf("UDP conflicts=%#v",got)}
 	if got:=Conflicts("192.0.2.10",8443,"tcp",false,listeners);len(got)!=0{t.Fatalf("unexpected conflicts=%#v",got)}
+	if got:=Conflicts("2001:db8::20",8443,"tcp",false,[]Listener{{Protocol:"tcp",Address:"::",Port:8443}});len(got)!=1{t.Fatalf("IPv6 wildcard should conservatively conflict: %#v",got)}
 }
