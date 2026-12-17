@@ -78,6 +78,6 @@
 
 安装前必须由管理员创建 `singbox-manager` 与 `singbox-core` 系统用户/组，并将核心配置目录设置为 API 用户可写、核心组可读。初始配置文件必须存在，建议使用不含入站的最小合法 sing-box 配置，属主 `singbox-manager`、属组 `singbox-core`、权限 `0640`。核心服务以 `singbox-core` 运行，API 用户加入 `singbox-core` 附加组。
 
-配置预览接口会返回当前活动配置的 SHA-256。应用接口必须携带该摘要作为 `expected_sha256`，防止预览后被外部修改的配置遭覆盖。应用过程只会调用固定的 `singbox-manager-core.service`；验证、原子替换、重启和健康检查失败时恢复备份。原配置的属主、属组和权限会在原子替换时保留。
+配置预览接口会返回当前活动配置的 SHA-256。应用接口必须同时携带预览返回的 `active_config_sha256`（作为 `expected_active_sha256`）和 `config_sha256`（作为 `expected_candidate_sha256`）。服务端会重新生成候选配置并核对摘要，避免预览后数据库数据变化导致应用了未经确认的新候选配置；活动配置摘要则防止外部修改的配置遭覆盖。应用过程只会调用固定的 `singbox-manager-core.service`；验证、原子替换、重启和健康检查失败时恢复备份。原配置的属主、属组和权限会在原子替换时保留。
 
 注意：首次部署需要先按部署说明安装 sing-box、系统用户/组、polkit 规则及两个 unit，再启用核心服务。缺少 polkit 授权或专属 unit 时，应用会失败并触发配置回滚；不会回退到重启系统通用 sing-box 服务，更不会操作 Hiddify。
