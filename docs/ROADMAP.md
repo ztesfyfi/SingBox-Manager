@@ -12,14 +12,14 @@
 - [ ] systemd 与 Caddy 部署示例
 
 ## V0.2.0 节点管理与协议模板
-- [ ] 真实 inbound 与客户端 entry 分离的数据模型和关联关系
-- [ ] VLESS REALITY/TCP（首要协议）
+- [x] 真实 inbound 与客户端 entry 分离的数据模型和关联关系
+- [x] VLESS REALITY/TCP（服务端/客户端配置构建、加密凭据和真实 sing-box 版本校验）
 - [ ] VLESS TLS/TCP
 - [ ] Trojan、Shadowsocks（按 sing-box 版本能力逐步支持）
 - [ ] 协议、传输、安全层模板及兼容矩阵
-- [ ] 多节点管理、监听地址/端口冲突硬检测
-- [ ] 服务端 inbound 与客户端入口成对生成和校验
-- [ ] 多个客户端入口复用真实 inbound，不按入口创建独立进程
+- [x] 多节点管理、数据库监听冲突检测及系统 socket 预检
+- [x] 服务端 inbound 与客户端入口成对生成和校验（REALITY）
+- [x] 多个客户端入口复用真实 inbound，不按入口创建独立进程
 - [ ] 单入口配置预览、启停、编辑和删除
 
 ## V0.3.0 自动入口生成器
