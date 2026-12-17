@@ -22,7 +22,9 @@ jobs:
         run: |
           curl -fsSL https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64-glibc.tar.gz -o /tmp/sing-box.tar.gz
           tar -xzf /tmp/sing-box.tar.gz -C /tmp
-          echo "/tmp/sing-box-1.14.9-linux-amd64-glibc" >> "$GITHUB_PATH"
+          BIN_PATH="$(find /tmp -type f -name sing-box -perm -u+x -print -quit)"
+          test -n "$BIN_PATH"
+          echo "$(dirname "$BIN_PATH")" >> "$GITHUB_PATH"
       - name: Download dependencies
         working-directory: backend
         run: go mod tidy
