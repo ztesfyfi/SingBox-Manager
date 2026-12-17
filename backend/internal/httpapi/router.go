@@ -13,8 +13,9 @@ import (
 type API struct { db *sql.DB; singbox *singbox.Manager; nodes *node.Repository }
 func New(db *sql.DB)http.Handler{return NewWithKey(db,nil)}
 func NewWithKey(db *sql.DB,key []byte)http.Handler{
-	nodes:=node.NewRepositoryWithKey(db,key)
-	a:=&API{db:db,singbox:singbox.New(),nodes:nodes}
+	repo:=node.NewRepositoryWithKey(db,key)
+	a:=&API{db:db,singbox:singbox.New(),nodes:repo}
+	nodeHandlers:=&nodeAPI{repo:repo}
 	auth:=newAuthAPI(db);mux:=http.NewServeMux()
 	mux.HandleFunc("GET /api/health",a.health)
 	mux.HandleFunc("GET /api/auth/status",auth.status)
@@ -27,15 +28,15 @@ func NewWithKey(db *sql.DB,key []byte)http.Handler{
 	mux.Handle("GET /api/v1/sing-box/status",auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
 	mux.Handle("POST /api/v1/sing-box/check",auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
 	mux.Handle("POST /api/v1/sing-box/reality/check",auth.requireSession(http.HandlerFunc(a.checkGeneratedRealityConfig)))
-	mux.Handle("GET /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodes.listInbounds)))
-	mux.Handle("POST /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodes.saveInbound)))
-	mux.Handle("DELETE /api/v1/inbounds/{id}",auth.requireSession(http.HandlerFunc(nodes.deleteInbound)))
-	mux.Handle("POST /api/v1/inbounds/{id}/reality/credentials",auth.requireSession(http.HandlerFunc(nodes.generateRealityCredentials)))
-	mux.Handle("GET /api/v1/inbounds/{id}/reality",auth.requireSession(http.HandlerFunc(nodes.realityInfo)))
-	mux.Handle("GET /api/v1/client-entries",auth.requireSession(http.HandlerFunc(nodes.listEntries)))
-	mux.Handle("POST /api/v1/client-entries",auth.requireSession(http.HandlerFunc(nodes.saveEntry)))
-	mux.Handle("DELETE /api/v1/client-entries/{id}",auth.requireSession(http.HandlerFunc(nodes.deleteEntry)))
-	mux.Handle("POST /api/v1/client-entries/{id}/uuid",auth.requireSession(http.HandlerFunc(nodes.generateEntryUUID)))
+	mux.Handle("GET /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodeHandlers.listInbounds)))
+	mux.Handle("POST /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodeHandlers.saveInbound)))
+	mux.Handle("DELETE /api/v1/inbounds/{id}",auth.requireSession(http.HandlerFunc(nodeHandlers.deleteInbound)))
+	mux.Handle("POST /api/v1/inbounds/{id}/reality/credentials",auth.requireSession(http.HandlerFunc(nodeHandlers.generateRealityCredentials)))
+	mux.Handle("GET /api/v1/inbounds/{id}/reality",auth.requireSession(http.HandlerFunc(nodeHandlers.realityInfo)))
+	mux.Handle("GET /api/v1/client-entries",auth.requireSession(http.HandlerFunc(nodeHandlers.listEntries)))
+	mux.Handle("POST /api/v1/client-entries",auth.requireSession(http.HandlerFunc(nodeHandlers.saveEntry)))
+	mux.Handle("DELETE /api/v1/client-entries/{id}",auth.requireSession(http.HandlerFunc(nodeHandlers.deleteEntry)))
+	mux.Handle("POST /api/v1/client-entries/{id}/uuid",auth.requireSession(http.HandlerFunc(nodeHandlers.generateEntryUUID)))
 	return securityHeaders(mux)
 }
 func(a *API)health(w http.ResponseWriter,r *http.Request){if err:=a.db.PingContext(r.Context());err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"degraded","database":"unavailable"});return};writeJSON(w,http.StatusOK,map[string]any{"status":"ok","database":"ok","time":time.Now().UTC()})}
