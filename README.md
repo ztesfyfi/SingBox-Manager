@@ -25,6 +25,10 @@
 
 分类允许重叠，例如 CDN + TLS 入口在全局只计 1 个，同时占用 CDN、TLS 两类额度。全局上限是硬限制；达到上限只跳过新候选项，不静默删除已有入口。生成器必须依据 sing-box 版本和模板兼容矩阵校验真实服务端/客户端配置，不能只生成分享链接。详细设计见 [自动入口生成器设计](docs/AUTO-ENTRY-GENERATOR.md)。
 
+## Mihomo YAML 模板（已纳入仓库）
+
+默认模板 `configs/mihomo/default.yaml` 以用户提供的 `cfp.yaml` 为基准，保留 DNS 防泄漏、Geo 数据更新及“国内直连、国外代理”规则顺序。节点由 Go 后端从本地 SQLite 数据生成，不依赖外部在线转换服务，也不保存原文件中的机场订阅 URL。生成器设计见 [Mihomo YAML 生成器](docs/MIHOMO-YAML-GENERATOR.md)。
+
 ## 远程订阅链接（设计已确定，尚未实现）
 
 节点管理将提供独立的远程订阅 URL：V2Ray/V2RayN 兼容 Base64 URI 订阅，以及 Clash/Mihomo YAML 订阅；后续增加 sing-box 原生 JSON 输出。每种格式可独立命名、复制链接和生成二维码。订阅采用高熵密钥，支持轮换、撤销和可选过期；只输出已启用且服务端配置验证通过的入口。订阅链接无需登录管理面板，但会进行密钥校验和访问限流。详细安全与格式要求见 [自动入口生成器设计](docs/AUTO-ENTRY-GENERATOR.md)。
