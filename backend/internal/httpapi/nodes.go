@@ -131,7 +131,8 @@ func (a *nodeAPI) previewManagedConfig(w http.ResponseWriter, r *http.Request) {
 
  
 type applyManagedConfigRequest struct {
-	ExpectedSHA256 string `json:"expected_sha256"`
+	ExpectedActiveSHA256 string `json:"expected_active_sha256"`
+	ExpectedCandidateSHA256 string `json:"expected_candidate_sha256"`
 }
 
 // applyManagedConfig is an explicit, authenticated action. It can only replace
@@ -143,8 +144,8 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	var q applyManagedConfigRequest
 	if !decodeJSON(w, r, &q) { return }
-	if len(q.ExpectedSHA256) != 64 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"expected_sha256 must be the 64-character active config SHA-256 from preview"})
+	if len(q.ExpectedActiveSHA256) != 64 || len(q.ExpectedCandidateSHA256) != 64 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"expected_active_sha256 and expected_candidate_sha256 must be 64-character SHA-256 values from preview"})
 		return
 	}
 	candidate, err := singbox.BuildManagedConfig(r.Context(), a.repo)
@@ -152,11 +153,16 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"applied":false,"error":err.Error()})
 		return
 	}
+	candidateSum := sha256.Sum256(candidate)
+	if hex.EncodeToString(candidateSum[:]) != q.ExpectedCandidateSHA256 {
+		writeJSON(w, http.StatusConflict, map[string]string{"error":"managed data changed after preview; preview again before applying"})
+		return
+	}
 	if a.applyTransaction == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"managed config apply runtime is unavailable"})
 		return
 	}
-	result, err := a.applyTransaction.Apply(r.Context(), filepath.Clean(a.configPath), candidate, q.ExpectedSHA256)
+	result, err := a.applyTransaction.Apply(r.Context(), filepath.Clean(a.configPath), candidate, q.ExpectedActiveSHA256)
 	if err != nil {
 		status := http.StatusConflict
 		if result.RolledBack { status = http.StatusServiceUnavailable }
