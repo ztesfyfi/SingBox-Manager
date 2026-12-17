@@ -21,6 +21,8 @@ interface SystemMetrics {
   hostname?: string
 }
 const metrics = ref<SystemMetrics>({})
+const networkRates = ref({ rxBytesPerSecond: 0, txBytesPerSecond: 0 })
+let previousNetwork: { rx: number; tx: number; at: number } | undefined
 const singBoxStatus = ref<{installed:boolean;version?:string;service:string;config?:string;message?:string}>({installed:false,service:'检测中'})
 const checkingConfig = ref(false)
 let metricsTimer: number | undefined
@@ -35,8 +37,21 @@ function formatBytes(value?: number) {
 }
 
 async function refreshMetrics() {
-  try { metrics.value = await request('/api/v1/system/metrics') }
-  catch { /* Keep the dashboard usable if metrics are temporarily unavailable. */ }
+  try {
+    const next = await request('/api/v1/system/metrics') as SystemMetrics
+    const now = Date.now()
+    if (next.network && previousNetwork) {
+      const seconds = (now - previousNetwork.at) / 1000
+      if (seconds > 0 && next.network.rx_bytes_total >= previousNetwork.rx && next.network.tx_bytes_total >= previousNetwork.tx) {
+        networkRates.value = {
+          rxBytesPerSecond: (next.network.rx_bytes_total - previousNetwork.rx) / seconds,
+          txBytesPerSecond: (next.network.tx_bytes_total - previousNetwork.tx) / seconds,
+        }
+      }
+    }
+    if (next.network) previousNetwork = { rx: next.network.rx_bytes_total, tx: next.network.tx_bytes_total, at: now }
+    metrics.value = next
+  } catch { /* Keep the dashboard usable if metrics are temporarily unavailable. */ }
   try { singBoxStatus.value = await request('/api/v1/sing-box/status') }
   catch { /* The panel remains available if sing-box detection fails. */ }
 }
@@ -218,14 +233,14 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
           </el-col>
           <el-col :xs="24" :sm="12" :lg="6">
             <el-card shadow="never" class="metric">
-              <div class="metric-label">网络接收累计</div><div class="metric-value">{{ metrics.network ? formatBytes(metrics.network.rx_bytes_total) : '—' }}</div>
-              <div class="metric-note">主机网卡累计，不代表节点流量</div>
+              <div class="metric-label">网络接收速度</div><div class="metric-value">{{ metrics.network ? formatBytes(networkRates.rxBytesPerSecond) + '/s' : '—' }}</div>
+              <div class="metric-note">累计 {{ metrics.network ? formatBytes(metrics.network.rx_bytes_total) : '—' }} · 主机网卡</div>
             </el-card>
           </el-col>
           <el-col :xs="24" :sm="12" :lg="6">
             <el-card shadow="never" class="metric">
-              <div class="metric-label">网络发送累计</div><div class="metric-value">{{ metrics.network ? formatBytes(metrics.network.tx_bytes_total) : '—' }}</div>
-              <div class="metric-note">主机网卡累计，不代表节点流量</div>
+              <div class="metric-label">网络发送速度</div><div class="metric-value">{{ metrics.network ? formatBytes(networkRates.txBytesPerSecond) + '/s' : '—' }}</div>
+              <div class="metric-note">累计 {{ metrics.network ? formatBytes(metrics.network.tx_bytes_total) : '—' }} · 主机网卡</div>
             </el-card>
           </el-col>
           <el-col :xs="24" :sm="12" :lg="6">
@@ -243,7 +258,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
         </el-row>
         <el-card shadow="never" class="notice">
           <template #header>安全提示</template>
-          当前版本已启用管理员登录。部署时请保持后端仅监听 127.0.0.1，并通过 HTTPS 反向代理访问。网络统计是主机网卡累计值，不代表节点流量。sing-box 检测和配置检查为只读操作，不会启动、停止或修改现有服务。
+          当前版本已启用管理员登录。部署时请保持后端仅监听 127.0.0.1，并通过 HTTPS 反向代理访问。网络速度根据主机网卡累计计数计算，不代表 sing-box 节点流量。sing-box 检测和配置检查为只读操作，不会启动、停止或修改现有服务。
         </el-card>
         <div class="action-row"><el-button type="primary" plain :loading="checkingConfig" :disabled="!singBoxStatus.installed || !singBoxStatus.config" @click="checkSingBoxConfig">检查 sing-box 配置</el-button><span class="action-note">{{ singBoxStatus.config || '未发现默认配置文件' }}</span></div>
       </el-main>
