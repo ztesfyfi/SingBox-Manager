@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
 	"net/http"
 	"time"
 
@@ -17,7 +18,9 @@ func New(db *sql.DB)http.Handler{return NewWithKey(db,nil)}
 func NewWithKey(db *sql.DB,key []byte)http.Handler{
 	repo:=node.NewRepositoryWithKey(db,key)
 	a:=&API{db:db,singbox:singbox.New(),nodes:repo,scanListeners:portscan.Scan}
-	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:portscan.Scan}
+	configPath:=os.Getenv("SINGBOX_MANAGER_CORE_CONFIG")
+	if configPath=="" { configPath="/etc/singbox-manager/sing-box.json" }
+	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:portscan.Scan,configPath:configPath}
 	auth:=newAuthAPI(db);mux:=http.NewServeMux()
 	mux.HandleFunc("GET /api/health",a.health)
 	mux.HandleFunc("GET /api/auth/status",auth.status)
@@ -31,6 +34,7 @@ func NewWithKey(db *sql.DB,key []byte)http.Handler{
 	mux.Handle("GET /api/v1/sing-box/status",auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
 	mux.Handle("POST /api/v1/sing-box/check",auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
 	mux.Handle("POST /api/v1/sing-box/managed/preview",auth.requireSession(http.HandlerFunc(nodeHandlers.previewManagedConfig)))
+	mux.Handle("POST /api/v1/sing-box/managed/apply",auth.requireSession(http.HandlerFunc(nodeHandlers.applyManagedConfig)))
 	mux.Handle("POST /api/v1/sing-box/reality/check",auth.requireSession(http.HandlerFunc(a.checkGeneratedRealityConfig)))
 	mux.Handle("GET /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodeHandlers.listInbounds)))
 	mux.Handle("POST /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodeHandlers.saveInbound)))
