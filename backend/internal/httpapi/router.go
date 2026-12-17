@@ -16,14 +16,15 @@ import (
 
 type API struct { db *sql.DB; singbox *singbox.Manager; nodes *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error) }
 func New(db *sql.DB)http.Handler{return NewWithKey(db,nil)}
-func NewWithKey(db *sql.DB,key []byte)http.Handler{
+func NewWithKey(db *sql.DB,key []byte)http.Handler{return newWithKeyAndScanner(db,key,portscan.Scan)}
+func newWithKeyAndScanner(db *sql.DB,key []byte,scanner func(context.Context)([]portscan.Listener,error))http.Handler{
 	repo:=node.NewRepositoryWithKey(db,key)
-	a:=&API{db:db,singbox:singbox.New(),nodes:repo,scanListeners:portscan.Scan}
+	a:=&API{db:db,singbox:singbox.New(),nodes:repo,scanListeners:scanner}
 	configPath:=os.Getenv("SINGBOX_MANAGER_CORE_CONFIG")
 	if configPath=="" { configPath="/etc/singbox-manager/sing-box.json" }
 	coreRuntime:=configapply.NewSystemdRuntime(configPath)
 	applyTransaction:=&configapply.Transaction{Validator:coreRuntime,Activator:coreRuntime,Health:coreRuntime}
-	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:portscan.Scan,configPath:configPath,applyTransaction:applyTransaction}
+	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:scanner,configPath:configPath,applyTransaction:applyTransaction}
 	auth:=newAuthAPI(db);mux:=http.NewServeMux()
 	mux.HandleFunc("GET /api/health",a.health)
 	mux.HandleFunc("GET /api/auth/status",auth.status)
