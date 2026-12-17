@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 )
 
-type API struct { db *sql.DB }
+type API struct { db *sql.DB; singbox *singbox.Manager }
 
 func New(db *sql.DB) http.Handler {
-	a := &API{db: db}
+	a := &API{db: db, singbox: singbox.New()}
 	auth := newAuthAPI(db)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", a.health)
@@ -21,6 +23,8 @@ func New(db *sql.DB) http.Handler {
 	mux.Handle("GET /api/auth/me", auth.requireSession(http.HandlerFunc(auth.me)))
 	mux.Handle("GET /api/v1/system/info", auth.requireSession(http.HandlerFunc(a.systemInfo)))
 	mux.Handle("GET /api/v1/system/metrics", auth.requireSession(http.HandlerFunc(a.systemMetrics)))
+	mux.Handle("GET /api/v1/sing-box/status", auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
+	mux.Handle("POST /api/v1/sing-box/check", auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
 	return securityHeaders(mux)
 }
 
@@ -30,6 +34,19 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status":"ok","database":"ok","time":time.Now().UTC()})
+}
+
+func (a *API) singBoxStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.singbox.Status(r.Context()))
+}
+
+func (a *API) singBoxCheck(w http.ResponseWriter, r *http.Request) {
+	output, err := a.singbox.Check(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"valid":false,"output":output,"error":err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"valid":true,"output":output})
 }
 
 func (a *API) systemMetrics(w http.ResponseWriter, r *http.Request) {
