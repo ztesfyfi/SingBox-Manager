@@ -1,0 +1,97 @@
+# Linux systemd deployment
+
+This deployment is intentionally isolated from any existing `sing-box.service`, Hiddify, or other proxy manager. It creates and controls only `singbox-manager-core.service`.
+
+## Requirements
+
+- Linux with systemd and polkit.
+- A sing-box binary installed at `/usr/bin/sing-box`.
+- Go 1.23+ to build the manager API, or a prebuilt compatible Linux binary.
+- Run the installation commands as root.
+
+## 1. Create dedicated users and directories
+
+```sh
+groupadd --system singbox-core
+useradd --system --no-create-home --home-dir /var/lib/singbox-manager --shell /usr/sbin/nologin --user-group singbox-manager
+useradd --system --no-create-home --home-dir /var/lib/singbox-manager-core --shell /usr/sbin/nologin --gid singbox-core singbox-core
+usermod -aG singbox-core singbox-manager
+
+install -d -o singbox-manager -g singbox-core -m 0750 /etc/singbox-manager
+install -d -o singbox-manager -g singbox-manager -m 0700 /var/lib/singbox-manager
+```
+
+If either group or user already exists, inspect it and skip only the corresponding creation command. Do not change ownership of unrelated Hiddify or system sing-box directories.
+
+## 2. Create a bootstrap config
+
+The transaction intentionally requires an existing regular config file and its SHA-256 before it will replace anything. Create this minimal initial file:
+
+```sh
+cat >/etc/singbox-manager/sing-box.json <<'JSON'
+{
+  "log": { "level": "info" },
+  "inbounds": [],
+  "outbounds": [
+    { "type": "direct", "tag": "direct" }
+  ],
+  "route": { "final": "direct" }
+}
+JSON
+chown singbox-manager:singbox-core /etc/singbox-manager/sing-box.json
+chmod 0640 /etc/singbox-manager/sing-box.json
+/usr/bin/sing-box check -c /etc/singbox-manager/sing-box.json
+```
+
+Do not point this file at an existing Hiddify or system sing-box configuration.
+
+## 3. Build and install the API
+
+From the repository:
+
+```sh
+cd backend
+go build -o /usr/local/bin/singbox-manager ./cmd/server
+install -m 0755 /usr/local/bin/singbox-manager /usr/local/bin/singbox-manager
+```
+
+The binary install command above assumes the build output is already at that path. If building elsewhere, copy the resulting binary to `/usr/local/bin/singbox-manager`.
+
+## 4. Install units and the narrowly scoped polkit rule
+
+```sh
+install -m 0644 deploy/systemd/singbox-manager-core.service /etc/systemd/system/
+install -m 0644 deploy/systemd/singbox-manager.service /etc/systemd/system/
+install -m 0644 deploy/polkit/50-singbox-manager-core.rules /etc/polkit-1/rules.d/
+systemctl daemon-reload
+```
+
+The polkit rule grants the `singbox-manager` user permission to restart only `singbox-manager-core.service`. If polkit is unavailable or denies the request, apply fails safely and attempts to restore the previous config.
+
+## 5. Start the dedicated services
+
+```sh
+systemctl enable --now singbox-manager-core.service
+systemctl enable --now singbox-manager.service
+systemctl status singbox-manager-core.service singbox-manager.service
+```
+
+The API listens only on `127.0.0.1:8080`. Configure Caddy or another trusted reverse proxy separately if remote browser access is needed. Do not expose port 8080 directly to the public internet.
+
+## 6. Apply a managed configuration
+
+1. Create an inbound, generate its REALITY credentials, create client entries, and generate each entry UUID using the authenticated API.
+2. Call `POST /api/v1/sing-box/managed/preview`.
+3. Confirm `valid=true` and record both `active_config_sha256` and `config_sha256`.
+4. Call `POST /api/v1/sing-box/managed/apply` with JSON fields `expected_active_sha256` and `expected_candidate_sha256` set to those exact values.
+5. Confirm `applied=true` and check the dedicated unit status.
+
+The apply operation validates the generated candidate with the installed sing-box binary, checks the active config digest, creates a private backup, atomically replaces the config while preserving ownership and permissions, restarts only the dedicated core unit, and checks service/config health. On activation or health failure it restores the backup and reactivates the previous config.
+
+## Safety boundaries
+
+- Never substitute `sing-box.service` for `singbox-manager-core.service`.
+- Never reuse Hiddify's config path or service unit.
+- Existing listeners are checked before enabling managed inbounds; port conflicts are hard failures.
+- Backups are stored beside the managed config and are not automatically deleted.
+- This deployment does not install, stop, migrate, or modify Hiddify.
