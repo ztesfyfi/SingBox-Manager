@@ -7,15 +7,16 @@ import (
 	"time"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/portscan"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 )
 
-type API struct { db *sql.DB; singbox *singbox.Manager; nodes *node.Repository }
+type API struct { db *sql.DB; singbox *singbox.Manager; nodes *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error) }
 func New(db *sql.DB)http.Handler{return NewWithKey(db,nil)}
 func NewWithKey(db *sql.DB,key []byte)http.Handler{
 	repo:=node.NewRepositoryWithKey(db,key)
-	a:=&API{db:db,singbox:singbox.New(),nodes:repo}
-	nodeHandlers:=&nodeAPI{repo:repo}
+	a:=&API{db:db,singbox:singbox.New(),nodes:repo,scanListeners:portscan.Scan}
+	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:portscan.Scan}
 	auth:=newAuthAPI(db);mux:=http.NewServeMux()
 	mux.HandleFunc("GET /api/health",a.health)
 	mux.HandleFunc("GET /api/auth/status",auth.status)
@@ -25,11 +26,13 @@ func NewWithKey(db *sql.DB,key []byte)http.Handler{
 	mux.Handle("GET /api/auth/me",auth.requireSession(http.HandlerFunc(auth.me)))
 	mux.Handle("GET /api/v1/system/info",auth.requireSession(http.HandlerFunc(a.systemInfo)))
 	mux.Handle("GET /api/v1/system/metrics",auth.requireSession(http.HandlerFunc(a.systemMetrics)))
+	mux.Handle("GET /api/v1/system/listeners",auth.requireSession(http.HandlerFunc(a.systemListeners)))
 	mux.Handle("GET /api/v1/sing-box/status",auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
 	mux.Handle("POST /api/v1/sing-box/check",auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
 	mux.Handle("POST /api/v1/sing-box/reality/check",auth.requireSession(http.HandlerFunc(a.checkGeneratedRealityConfig)))
 	mux.Handle("GET /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodeHandlers.listInbounds)))
 	mux.Handle("POST /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodeHandlers.saveInbound)))
+	mux.Handle("POST /api/v1/inbounds/check-port",auth.requireSession(http.HandlerFunc(nodeHandlers.checkInboundPort)))
 	mux.Handle("DELETE /api/v1/inbounds/{id}",auth.requireSession(http.HandlerFunc(nodeHandlers.deleteInbound)))
 	mux.Handle("POST /api/v1/inbounds/{id}/reality/credentials",auth.requireSession(http.HandlerFunc(nodeHandlers.generateRealityCredentials)))
 	mux.Handle("GET /api/v1/inbounds/{id}/reality",auth.requireSession(http.HandlerFunc(nodeHandlers.realityInfo)))
@@ -42,6 +45,7 @@ func NewWithKey(db *sql.DB,key []byte)http.Handler{
 func(a *API)health(w http.ResponseWriter,r *http.Request){if err:=a.db.PingContext(r.Context());err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"degraded","database":"unavailable"});return};writeJSON(w,http.StatusOK,map[string]any{"status":"ok","database":"ok","time":time.Now().UTC()})}
 func(a *API)singBoxStatus(w http.ResponseWriter,r *http.Request){writeJSON(w,http.StatusOK,a.singbox.Status(r.Context()))}
 func(a *API)singBoxCheck(w http.ResponseWriter,r *http.Request){output,err:=a.singbox.Check(r.Context());if err!=nil{writeJSON(w,http.StatusUnprocessableEntity,map[string]any{"valid":false,"output":output,"error":err.Error()});return};writeJSON(w,http.StatusOK,map[string]any{"valid":true,"output":output})}
+func(a *API)systemListeners(w http.ResponseWriter,r *http.Request){items,err:=a.scanListeners(r.Context());if err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]any{"error":"unable to inspect system listeners","detail":err.Error()});return};writeJSON(w,http.StatusOK,map[string]any{"items":items,"count":len(items)})}
 func(a *API)systemMetrics(w http.ResponseWriter,r *http.Request){writeJSON(w,http.StatusOK,linuxSystemMetrics())}
 func(a *API)systemInfo(w http.ResponseWriter,r *http.Request){writeJSON(w,http.StatusOK,map[string]any{"app":"SingBox-Manager","version":"0.1.0-dev","sing_box":a.singbox.Status(r.Context())})}
 func writeJSON(w http.ResponseWriter,status int,value any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(value)}
