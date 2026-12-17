@@ -1,0 +1,29 @@
+[Unit]
+Description=SingBox-Manager API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=singbox-manager
+Group=singbox-manager
+SupplementaryGroups=singbox-core
+Environment=SINGBOX_MANAGER_LISTEN=127.0.0.1:8080
+Environment=SINGBOX_MANAGER_DATA=/var/lib/singbox-manager
+Environment=SINGBOX_MANAGER_CORE_CONFIG=/etc/singbox-manager/sing-box.json
+ExecStart=/usr/local/bin/singbox-manager
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/singbox-manager /etc/singbox-manager
+
+[Install]
+WantedBy=multi-user.target
