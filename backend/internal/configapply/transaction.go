@@ -55,6 +55,7 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	if _,err=temp.Write(candidate);err!=nil{temp.Close();return result,fmt.Errorf("write candidate config: %w",err)}
 	if err=temp.Sync();err!=nil{temp.Close();return result,fmt.Errorf("sync candidate config: %w",err)}
 	if err=temp.Close();err!=nil{return result,fmt.Errorf("close candidate config: %w",err)}
+	if err=ctx.Err();err!=nil{return result,fmt.Errorf("config apply cancelled before replacement: %w",err)}
 	latest,err:=os.ReadFile(path);if err!=nil{return result,fmt.Errorf("recheck active config before replace: %w",err)}
 	if digest(latest)!=oldHash{return result,errors.New("active config changed during apply; refusing to overwrite external update")}
 	if err=os.Rename(tempPath,path);err!=nil{return result,fmt.Errorf("atomically replace active config: %w",err)}
@@ -65,6 +66,7 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 }
 
 func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result Result,cause error)(Result,error){
+	rollbackCtx,cancel:=context.WithTimeout(context.WithoutCancel(ctx),20*time.Second);defer cancel()
 	dir:=filepath.Dir(path);src,err:=os.Open(backupPath);if err!=nil{return result,fmt.Errorf("%v; rollback failed opening backup: %w",cause,err)};defer src.Close()
 	info,err:=src.Stat();if err!=nil{return result,fmt.Errorf("%v; rollback failed stat backup: %w",cause,err)}
 	temp,err:=os.CreateTemp(dir,filepath.Base(path)+".rollback-*");if err!=nil{return result,fmt.Errorf("%v; rollback failed creating temp file: %w",cause,err)}
@@ -76,8 +78,8 @@ func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result R
 	if err=os.Rename(tmp,path);err!=nil{return result,fmt.Errorf("%v; rollback failed replacing active config: %w",cause,err)}
 	if err=syncDir(dir);err!=nil{return result,fmt.Errorf("%v; rollback failed syncing directory: %w",cause,err)}
 	result.RolledBack=true
-	if err=t.Activator.Activate(ctx);err!=nil{return result,fmt.Errorf("%v; rollback restored file but service activation failed: %w",cause,err)}
-	if err=t.Health.Healthy(ctx);err!=nil{return result,fmt.Errorf("%v; rollback restored file but service health failed: %w",cause,err)}
+	if err=t.Activator.Activate(rollbackCtx);err!=nil{return result,fmt.Errorf("%v; rollback restored file but service activation failed: %w",cause,err)}
+	if err=t.Health.Healthy(rollbackCtx);err!=nil{return result,fmt.Errorf("%v; rollback restored file but service health failed: %w",cause,err)}
 	return result,cause
 }
 
