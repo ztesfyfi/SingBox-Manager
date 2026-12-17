@@ -10,12 +10,11 @@ import (
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 )
 
-type API struct { db *sql.DB; singbox *singbox.Manager }
-
-func New(db *sql.DB) http.Handler { return NewWithKey(db,nil) }
-func NewWithKey(db *sql.DB,masterKey []byte)http.Handler{
-	a:=&API{db:db,singbox:singbox.New()}
-	nodes:=&nodeAPI{repo:node.NewRepositoryWithKey(db,masterKey)}
+type API struct { db *sql.DB; singbox *singbox.Manager; nodes *node.Repository }
+func New(db *sql.DB)http.Handler{return NewWithKey(db,nil)}
+func NewWithKey(db *sql.DB,key []byte)http.Handler{
+	nodes:=node.NewRepositoryWithKey(db,key)
+	a:=&API{db:db,singbox:singbox.New(),nodes:nodes}
 	auth:=newAuthAPI(db);mux:=http.NewServeMux()
 	mux.HandleFunc("GET /api/health",a.health)
 	mux.HandleFunc("GET /api/auth/status",auth.status)
@@ -27,6 +26,7 @@ func NewWithKey(db *sql.DB,masterKey []byte)http.Handler{
 	mux.Handle("GET /api/v1/system/metrics",auth.requireSession(http.HandlerFunc(a.systemMetrics)))
 	mux.Handle("GET /api/v1/sing-box/status",auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
 	mux.Handle("POST /api/v1/sing-box/check",auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
+	mux.Handle("POST /api/v1/sing-box/reality/check",auth.requireSession(http.HandlerFunc(a.checkGeneratedRealityConfig)))
 	mux.Handle("GET /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodes.listInbounds)))
 	mux.Handle("POST /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodes.saveInbound)))
 	mux.Handle("DELETE /api/v1/inbounds/{id}",auth.requireSession(http.HandlerFunc(nodes.deleteInbound)))
