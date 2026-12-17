@@ -37,6 +37,9 @@ func (r *Repository) SaveInbound(ctx context.Context, v Inbound) error {
 	for rows.Next(){var x Inbound;var p,e int;if err=rows.Scan(&x.ID,&x.Name,&x.Protocol,&x.Transport,&x.Security,&x.ListenAddress,&p,&e,&x.ConfigVersion);err!=nil{rows.Close();return err};x.ListenPort=uint16(p);x.Enabled=e==1;existing=append(existing,x)}
 	if err=rows.Err();err!=nil{rows.Close();return err}; rows.Close()
 	if err=CheckPortConflicts(v,existing);err!=nil{return err}
+	var incompatible int
+	if err=tx.QueryRowContext(ctx,`SELECT COUNT(*) FROM client_entries WHERE inbound_id=? AND (protocol<>? OR transport<>? OR security<>?)`,v.ID,v.Protocol,v.Transport,v.Security).Scan(&incompatible);err!=nil{return err}
+	if incompatible>0{return fmt.Errorf("inbound protocol, transport or security cannot change while linked client entries use the previous settings")}
 	_,err=tx.ExecContext(ctx,`INSERT INTO inbounds(id,name,protocol,transport,security,listen_address,listen_port,config_json,enabled,config_version) VALUES(?,?,?,?,?,?,?,'{}',?,1)
 	ON CONFLICT(id) DO UPDATE SET name=excluded.name,protocol=excluded.protocol,transport=excluded.transport,security=excluded.security,listen_address=excluded.listen_address,listen_port=excluded.listen_port,enabled=excluded.enabled,config_version=inbounds.config_version+1,updated_at=CURRENT_TIMESTAMP`,
 		v.ID,v.Name,v.Protocol,v.Transport,v.Security,v.ListenAddress,v.ListenPort,boolInt(v.Enabled))
