@@ -12,78 +12,36 @@ import (
 
 type API struct { db *sql.DB; singbox *singbox.Manager }
 
-func New(db *sql.DB) http.Handler {
-	return NewWithKey(db, nil)
-}
-
-func NewWithKey(db *sql.DB, masterKey []byte) http.Handler {
-	a := &API{db: db, singbox: singbox.New()}
-	nodes := &nodeAPI{repo: node.NewRepositoryWithKey(db, masterKey)}
-	auth := newAuthAPI(db)
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", a.health)
-	mux.HandleFunc("GET /api/auth/status", auth.status)
-	mux.HandleFunc("POST /api/auth/setup", auth.setup)
-	mux.HandleFunc("POST /api/auth/login", auth.login)
-	mux.Handle("POST /api/auth/logout", auth.requireSession(http.HandlerFunc(auth.logout)))
-	mux.Handle("GET /api/auth/me", auth.requireSession(http.HandlerFunc(auth.me)))
-	mux.Handle("GET /api/v1/system/info", auth.requireSession(http.HandlerFunc(a.systemInfo)))
-	mux.Handle("GET /api/v1/system/metrics", auth.requireSession(http.HandlerFunc(a.systemMetrics)))
-	mux.Handle("GET /api/v1/sing-box/status", auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
-	mux.Handle("POST /api/v1/sing-box/check", auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
-	mux.Handle("GET /api/v1/inbounds", auth.requireSession(http.HandlerFunc(nodes.listInbounds)))
-	mux.Handle("POST /api/v1/inbounds", auth.requireSession(http.HandlerFunc(nodes.saveInbound)))
-	mux.Handle("DELETE /api/v1/inbounds/{id}", auth.requireSession(http.HandlerFunc(nodes.deleteInbound)))
-	mux.Handle("GET /api/v1/client-entries", auth.requireSession(http.HandlerFunc(nodes.listEntries)))
-	mux.Handle("POST /api/v1/client-entries", auth.requireSession(http.HandlerFunc(nodes.saveEntry)))
-	mux.Handle("DELETE /api/v1/client-entries/{id}", auth.requireSession(http.HandlerFunc(nodes.deleteEntry)))
+func New(db *sql.DB) http.Handler { return NewWithKey(db,nil) }
+func NewWithKey(db *sql.DB,masterKey []byte)http.Handler{
+	a:=&API{db:db,singbox:singbox.New()}
+	nodes:=&nodeAPI{repo:node.NewRepositoryWithKey(db,masterKey)}
+	auth:=newAuthAPI(db);mux:=http.NewServeMux()
+	mux.HandleFunc("GET /api/health",a.health)
+	mux.HandleFunc("GET /api/auth/status",auth.status)
+	mux.HandleFunc("POST /api/auth/setup",auth.setup)
+	mux.HandleFunc("POST /api/auth/login",auth.login)
+	mux.Handle("POST /api/auth/logout",auth.requireSession(http.HandlerFunc(auth.logout)))
+	mux.Handle("GET /api/auth/me",auth.requireSession(http.HandlerFunc(auth.me)))
+	mux.Handle("GET /api/v1/system/info",auth.requireSession(http.HandlerFunc(a.systemInfo)))
+	mux.Handle("GET /api/v1/system/metrics",auth.requireSession(http.HandlerFunc(a.systemMetrics)))
+	mux.Handle("GET /api/v1/sing-box/status",auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
+	mux.Handle("POST /api/v1/sing-box/check",auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
+	mux.Handle("GET /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodes.listInbounds)))
+	mux.Handle("POST /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodes.saveInbound)))
+	mux.Handle("DELETE /api/v1/inbounds/{id}",auth.requireSession(http.HandlerFunc(nodes.deleteInbound)))
+	mux.Handle("POST /api/v1/inbounds/{id}/reality/credentials",auth.requireSession(http.HandlerFunc(nodes.generateRealityCredentials)))
+	mux.Handle("GET /api/v1/inbounds/{id}/reality",auth.requireSession(http.HandlerFunc(nodes.realityInfo)))
+	mux.Handle("GET /api/v1/client-entries",auth.requireSession(http.HandlerFunc(nodes.listEntries)))
+	mux.Handle("POST /api/v1/client-entries",auth.requireSession(http.HandlerFunc(nodes.saveEntry)))
+	mux.Handle("DELETE /api/v1/client-entries/{id}",auth.requireSession(http.HandlerFunc(nodes.deleteEntry)))
+	mux.Handle("POST /api/v1/client-entries/{id}/uuid",auth.requireSession(http.HandlerFunc(nodes.generateEntryUUID)))
 	return securityHeaders(mux)
 }
-
-func (a *API) health(w http.ResponseWriter, r *http.Request) {
-	if err := a.db.PingContext(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status":"degraded","database":"unavailable"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status":"ok","database":"ok","time":time.Now().UTC()})
-}
-
-func (a *API) singBoxStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.singbox.Status(r.Context()))
-}
-
-func (a *API) singBoxCheck(w http.ResponseWriter, r *http.Request) {
-	output, err := a.singbox.Check(r.Context())
-	if err != nil {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"valid":false,"output":output,"error":err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"valid":true,"output":output})
-}
-
-func (a *API) systemMetrics(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, linuxSystemMetrics())
-}
-
-func (a *API) systemInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"app":"SingBox-Manager", "version":"0.1.0-dev",
-		"sing_box":a.singbox.Status(r.Context()),
-	})
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type","application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
-}
-
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
-		w.Header().Set("X-Content-Type-Options","nosniff")
-		w.Header().Set("X-Frame-Options","DENY")
-		w.Header().Set("Referrer-Policy","no-referrer")
-		w.Header().Set("Cache-Control","no-store")
-		next.ServeHTTP(w,r)
-	})
-}
+func(a *API)health(w http.ResponseWriter,r *http.Request){if err:=a.db.PingContext(r.Context());err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"degraded","database":"unavailable"});return};writeJSON(w,http.StatusOK,map[string]any{"status":"ok","database":"ok","time":time.Now().UTC()})}
+func(a *API)singBoxStatus(w http.ResponseWriter,r *http.Request){writeJSON(w,http.StatusOK,a.singbox.Status(r.Context()))}
+func(a *API)singBoxCheck(w http.ResponseWriter,r *http.Request){output,err:=a.singbox.Check(r.Context());if err!=nil{writeJSON(w,http.StatusUnprocessableEntity,map[string]any{"valid":false,"output":output,"error":err.Error()});return};writeJSON(w,http.StatusOK,map[string]any{"valid":true,"output":output})}
+func(a *API)systemMetrics(w http.ResponseWriter,r *http.Request){writeJSON(w,http.StatusOK,linuxSystemMetrics())}
+func(a *API)systemInfo(w http.ResponseWriter,r *http.Request){writeJSON(w,http.StatusOK,map[string]any{"app":"SingBox-Manager","version":"0.1.0-dev","sing_box":a.singbox.Status(r.Context())})}
+func writeJSON(w http.ResponseWriter,status int,value any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(value)}
+func securityHeaders(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("X-Frame-Options","DENY");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("Cache-Control","no-store");next.ServeHTTP(w,r)})}
