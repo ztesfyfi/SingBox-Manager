@@ -166,3 +166,12 @@ func TestNodeManagementRoutesRequireAuthAndPersist(t *testing.T) {
 	del:=perform(handler,http.MethodDelete,"/api/v1/inbounds/in-1","",cookie)
 	if del.Code!=http.StatusConflict { t.Fatalf("referenced inbound delete status=%d body=%s",del.Code,del.Body.String()) }
 }
+
+func TestManagedConfigApplyRequiresAuthenticatedSession(t *testing.T) {
+	handler := New(testDB(t))
+	rec := perform(handler, http.MethodPost, "/api/v1/sing-box/managed/apply",
+		`{"expected_active_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","expected_candidate_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`, nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated managed apply status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
