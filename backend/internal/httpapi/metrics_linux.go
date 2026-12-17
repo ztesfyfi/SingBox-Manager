@@ -25,6 +25,7 @@ func readCPUTimes() (cpuTimes, error) {
 	if len(fields) < 5 || fields[0] != "cpu" { return cpuTimes{}, fmt.Errorf("invalid CPU counters") }
 	var out cpuTimes
 	for i, raw := range fields[1:] {
+		if i >= 8 { continue } // guest time is already included in user/nice.
 		n, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil { continue }
 		out.total += n
@@ -117,4 +118,3 @@ func readUptime() (float64, error) {
 
 func roundPercent(v float64) float64 { return float64(int(v*10+0.5))/10 }
 
-var _ = time.Second
