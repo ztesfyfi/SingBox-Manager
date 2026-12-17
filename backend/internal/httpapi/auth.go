@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
 	"regexp"
@@ -224,4 +223,3 @@ func clientIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-var _ = errors.New
