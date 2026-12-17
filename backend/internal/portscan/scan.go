@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -63,7 +64,7 @@ func Conflicts(address string,port uint16,transport string,ipv6Only bool,listene
 
 type listenerAddress struct{address string;port uint16;transport string;ipv6Only bool}
 func overlap(a,b listenerAddress)bool{
-	aa,errA:=netipParse(a.address);bb,errB:=netipParse(b.address);if errA!=nil||errB!=nil{return true}
+	aa,errA:=netip.ParseAddr(a.address);bb,errB:=netip.ParseAddr(b.address);if errA!=nil||errB!=nil{return true}
 	if aa==bb{return true}
 	if aa.Is4()&&bb.Is4(){return aa.IsUnspecified()||bb.IsUnspecified()}
 	if aa.Is6()&&bb.Is6(){if aa.IsUnspecified()||bb.IsUnspecified(){return true};return false}
