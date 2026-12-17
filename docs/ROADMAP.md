@@ -9,7 +9,7 @@
 - [x] CPU、内存、磁盘、网络监控（Linux 主机指标；网络显示实时速率和累计值，排除 loopback）
 - [x] sing-box 可执行文件/版本/服务状态/默认配置只读检测与配置检查
 - [ ] sing-box 安装、启停和运行日志
-- [ ] systemd 与 Caddy 部署示例
+- [x] 独立 systemd 核心/API unit 与最小权限 polkit 规则及安装说明；Caddy 反向代理示例待补
 
 ## V0.2.0 节点管理与协议模板
 - [x] 真实 inbound 与客户端 entry 分离的数据模型和关联关系
