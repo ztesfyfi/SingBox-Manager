@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -69,5 +68,3 @@ func(a *nodeAPI)generateEntryUUID(w http.ResponseWriter,r *http.Request){
 	uuid,err:=singbox.GenerateVLESSUUID();if err!=nil{writeJSON(w,500,map[string]string{"error":"unable to generate UUID"});return};if err=a.repo.SaveEntrySecret(r.Context(),id,map[string]string{"uuid":uuid});err!=nil{writeJSON(w,500,map[string]string{"error":"unable to securely store UUID"});return}
 	writeJSON(w,201,map[string]any{"entry_id":id,"uuid":uuid,"display":"shown_once"})
 }
-
-var _ = fmt.Sprintf
