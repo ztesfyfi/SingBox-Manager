@@ -1,9 +1,6 @@
 package node
 
-import (
-	"context"
-	"database/sql"
-)
+import "context"
 
 func(r *Repository)GetEntry(ctx context.Context,id string)(ClientEntry,error){
 	var v ClientEntry;var port,enabled int
@@ -12,5 +9,3 @@ func(r *Repository)GetEntry(ctx context.Context,id string)(ClientEntry,error){
 	v.EndpointPort=uint16(port);v.Enabled=enabled==1
 	return v,nil
 }
-
-var _ = sql.ErrNoRows
