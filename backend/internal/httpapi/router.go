@@ -20,6 +20,7 @@ func New(db *sql.DB) http.Handler {
 	mux.Handle("POST /api/auth/logout", auth.requireSession(http.HandlerFunc(auth.logout)))
 	mux.Handle("GET /api/auth/me", auth.requireSession(http.HandlerFunc(auth.me)))
 	mux.Handle("GET /api/v1/system/info", auth.requireSession(http.HandlerFunc(a.systemInfo)))
+	mux.Handle("GET /api/v1/system/metrics", auth.requireSession(http.HandlerFunc(a.systemMetrics)))
 	return securityHeaders(mux)
 }
 
@@ -29,6 +30,10 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status":"ok","database":"ok","time":time.Now().UTC()})
+}
+
+func (a *API) systemMetrics(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, linuxSystemMetrics())
 }
 
 func (a *API) systemInfo(w http.ResponseWriter, r *http.Request) {
