@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	_ "modernc.org/sqlite"
 )
 
 func testDB(t *testing.T) *sql.DB {
