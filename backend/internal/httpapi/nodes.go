@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"database/sql"
 	"net/http"
 	"strings"
@@ -67,4 +69,51 @@ func(a *nodeAPI)generateEntryUUID(w http.ResponseWriter,r *http.Request){
 	if err==nil&&!q.Reset{writeJSON(w,409,map[string]string{"error":"entry UUID already exists; set reset=true to rotate"});return};if err!=nil&&err!=sql.ErrNoRows{writeJSON(w,500,map[string]string{"error":"unable to read stored UUID"});return}
 	uuid,err:=singbox.GenerateVLESSUUID();if err!=nil{writeJSON(w,500,map[string]string{"error":"unable to generate UUID"});return};if err=a.repo.SaveEntrySecret(r.Context(),id,map[string]string{"uuid":uuid});err!=nil{writeJSON(w,500,map[string]string{"error":"unable to securely store UUID"});return}
 	writeJSON(w,201,map[string]any{"entry_id":id,"uuid":uuid,"display":"shown_once"})
+}
+
+ 
+// previewManagedConfig assembles the candidate in memory and validates it with
+// the installed sing-box binary. It never writes the active config or restarts a service.
+func (a *nodeAPI) previewManagedConfig(w http.ResponseWriter, r *http.Request) {
+	config, err := singbox.BuildManagedConfig(r.Context(), a.repo)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"valid": false, "error": err.Error()})
+		return
+	}
+	output, err := singbox.New().CheckConfig(r.Context(), config)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"valid": false, "output": output, "error": "generated sing-box configuration failed validation"})
+		return
+	}
+	inbounds, err := a.repo.ListInbounds(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "unable to count managed inbounds"})
+		return
+	}
+	entries, err := a.repo.ListEntries(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "unable to count client entries"})
+		return
+	}
+	activeInbounds := make(map[string]bool)
+	for _, inbound := range inbounds {
+		if inbound.Enabled {
+			activeInbounds[inbound.ID] = true
+		}
+	}
+	activeEntries := 0
+	for _, entry := range entries {
+		if entry.Enabled && activeInbounds[entry.InboundID] {
+			activeEntries++
+		}
+	}
+	sum := sha256.Sum256(config)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"valid": true,
+		"config_sha256": hex.EncodeToString(sum[:]),
+		"config_bytes": len(config),
+		"inbound_count": len(activeInbounds),
+		"client_count": activeEntries,
+		"output": output,
+	})
 }
