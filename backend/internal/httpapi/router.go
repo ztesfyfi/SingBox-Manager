@@ -6,15 +6,19 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 )
 
 type API struct { db *sql.DB; singbox *singbox.Manager }
 
 func New(db *sql.DB) http.Handler {
+	return NewWithKey(db, nil)
+}
+
+func NewWithKey(db *sql.DB, masterKey []byte) http.Handler {
 	a := &API{db: db, singbox: singbox.New()}
-	nodes := &nodeAPI{repo: node.NewRepository(db)}
+	nodes := &nodeAPI{repo: node.NewRepositoryWithKey(db, masterKey)}
 	auth := newAuthAPI(db)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", a.health)
