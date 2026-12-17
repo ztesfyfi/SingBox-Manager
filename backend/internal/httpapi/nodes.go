@@ -17,7 +17,7 @@ import (
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 )
 
-type nodeAPI struct { repo *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error); configPath string }
+type nodeAPI struct { repo *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error); configPath string; applyTransaction *configapply.Transaction }
 type inboundRequest struct { ID string `json:"id"`; Name string `json:"name"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; ListenAddress string `json:"listen_address"`; ListenPort uint16 `json:"listen_port"`; IPv6Only bool `json:"ipv6_only"`; Enabled bool `json:"enabled"` }
 type entryRequest struct { ID string `json:"id"`; InboundID string `json:"inbound_id"`; Name string `json:"name"`; EndpointHost string `json:"endpoint_host"`; EndpointPort uint16 `json:"endpoint_port"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; TemplateID string `json:"template_id"`; Fingerprint string `json:"fingerprint"`; Enabled bool `json:"enabled"`; SortOrder int `json:"sort_order"` }
 type realityCredentialRequest struct { HandshakeServer string `json:"handshake_server"`; HandshakePort uint16 `json:"handshake_port"`; Reset bool `json:"reset"` }
@@ -152,9 +152,11 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"applied":false,"error":err.Error()})
 		return
 	}
-	runtime := configapply.NewSystemdRuntime(a.configPath)
-	transaction := &configapply.Transaction{Validator:runtime,Activator:runtime,Health:runtime}
-	result, err := transaction.Apply(r.Context(), filepath.Clean(a.configPath), candidate, q.ExpectedSHA256)
+	if a.applyTransaction == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"managed config apply runtime is unavailable"})
+		return
+	}
+	result, err := a.applyTransaction.Apply(r.Context(), filepath.Clean(a.configPath), candidate, q.ExpectedSHA256)
 	if err != nil {
 		status := http.StatusConflict
 		if result.RolledBack { status = http.StatusServiceUnavailable }
