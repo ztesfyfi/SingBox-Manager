@@ -1,22 +1,42 @@
 package httpapi
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/portscan"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 )
 
-type nodeAPI struct { repo *node.Repository }
-type inboundRequest struct { ID string `json:"id"`; Name string `json:"name"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; ListenAddress string `json:"listen_address"`; ListenPort uint16 `json:"listen_port"`; Enabled bool `json:"enabled"` }
+type nodeAPI struct { repo *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error) }
+type inboundRequest struct { ID string `json:"id"`; Name string `json:"name"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; ListenAddress string `json:"listen_address"`; ListenPort uint16 `json:"listen_port"`; IPv6Only bool `json:"ipv6_only"`; Enabled bool `json:"enabled"` }
 type entryRequest struct { ID string `json:"id"`; InboundID string `json:"inbound_id"`; Name string `json:"name"`; EndpointHost string `json:"endpoint_host"`; EndpointPort uint16 `json:"endpoint_port"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; TemplateID string `json:"template_id"`; Fingerprint string `json:"fingerprint"`; Enabled bool `json:"enabled"`; SortOrder int `json:"sort_order"` }
 type realityCredentialRequest struct { HandshakeServer string `json:"handshake_server"`; HandshakePort uint16 `json:"handshake_port"`; Reset bool `json:"reset"` }
 type resetCredentialRequest struct { Reset bool `json:"reset"` }
 
 func(a *nodeAPI)listInbounds(w http.ResponseWriter,r *http.Request){v,e:=a.repo.ListInbounds(r.Context());if e!=nil{writeJSON(w,500,map[string]string{"error":"database error"});return};writeJSON(w,200,map[string]any{"items":v})}
-func(a *nodeAPI)saveInbound(w http.ResponseWriter,r *http.Request){var q inboundRequest;if !decodeJSON(w,r,&q){return};v:=node.Inbound{ID:strings.TrimSpace(q.ID),Name:strings.TrimSpace(q.Name),Protocol:q.Protocol,Transport:q.Transport,Security:q.Security,ListenAddress:q.ListenAddress,ListenPort:q.ListenPort,Enabled:q.Enabled};if e:=a.repo.SaveInbound(r.Context(),v);e!=nil{writeJSON(w,400,map[string]string{"error":e.Error()});return};writeJSON(w,200,map[string]any{"saved":true,"id":v.ID})}
+func(a *nodeAPI)checkInboundPort(w http.ResponseWriter,r *http.Request){
+	var q inboundRequest;if !decodeJSON(w,r,&q){return}
+	if q.ListenPort==0||strings.TrimSpace(q.ListenAddress)==""{writeJSON(w,400,map[string]string{"error":"listen_address and listen_port are required"});return}
+	listeners,err:=a.scanListeners(r.Context());if err!=nil{writeJSON(w,503,map[string]any{"available":false,"error":"system listener scan unavailable","detail":err.Error()});return}
+	conflicts:=portscan.Conflicts(q.ListenAddress,q.ListenPort,q.Transport,q.IPv6Only,listeners)
+	writeJSON(w,200,map[string]any{"available":len(conflicts)==0,"conflicts":conflicts})
+}
+func(a *nodeAPI)saveInbound(w http.ResponseWriter,r *http.Request){
+	var q inboundRequest;if !decodeJSON(w,r,&q){return}
+	v:=node.Inbound{ID:strings.TrimSpace(q.ID),Name:strings.TrimSpace(q.Name),Protocol:q.Protocol,Transport:q.Transport,Security:q.Security,ListenAddress:q.ListenAddress,ListenPort:q.ListenPort,IPv6Only:q.IPv6Only,Enabled:q.Enabled}
+	if v.Enabled{
+		listeners,err:=a.scanListeners(r.Context());if err!=nil{writeJSON(w,503,map[string]string{"error":"system listener scan unavailable; refusing to save an unverified listener"});return}
+		conflicts:=portscan.Conflicts(v.ListenAddress,v.ListenPort,v.Transport,v.IPv6Only,listeners)
+		if len(conflicts)>0{writeJSON(w,409,map[string]any{"error":"requested listener conflicts with an active system socket","conflicts":conflicts});return}
+	}
+	if e:=a.repo.SaveInbound(r.Context(),v);e!=nil{writeJSON(w,400,map[string]string{"error":e.Error()});return}
+	writeJSON(w,200,map[string]any{"saved":true,"id":v.ID})
+}
 func(a *nodeAPI)deleteInbound(w http.ResponseWriter,r *http.Request){id:=strings.TrimSpace(r.PathValue("id"));if id==""{writeJSON(w,400,map[string]string{"error":"id required"});return};if e:=a.repo.DeleteInbound(r.Context(),id);e!=nil{writeJSON(w,409,map[string]string{"error":e.Error()});return};writeJSON(w,200,map[string]bool{"deleted":true})}
 func(a *nodeAPI)listEntries(w http.ResponseWriter,r *http.Request){v,e:=a.repo.ListEntries(r.Context());if e!=nil{writeJSON(w,500,map[string]string{"error":"database error"});return};writeJSON(w,200,map[string]any{"items":v})}
 func(a *nodeAPI)saveEntry(w http.ResponseWriter,r *http.Request){var q entryRequest;if !decodeJSON(w,r,&q){return};v:=node.ClientEntry{ID:strings.TrimSpace(q.ID),InboundID:strings.TrimSpace(q.InboundID),Name:strings.TrimSpace(q.Name),EndpointHost:strings.TrimSpace(q.EndpointHost),EndpointPort:q.EndpointPort,Protocol:q.Protocol,Transport:q.Transport,Security:q.Security,TemplateID:q.TemplateID,Fingerprint:q.Fingerprint,Enabled:q.Enabled,SortOrder:q.SortOrder};if e:=a.repo.SaveEntry(r.Context(),v);e!=nil{writeJSON(w,400,map[string]string{"error":e.Error()});return};writeJSON(w,200,map[string]any{"saved":true,"id":v.ID})}
@@ -49,3 +69,5 @@ func(a *nodeAPI)generateEntryUUID(w http.ResponseWriter,r *http.Request){
 	uuid,err:=singbox.GenerateVLESSUUID();if err!=nil{writeJSON(w,500,map[string]string{"error":"unable to generate UUID"});return};if err=a.repo.SaveEntrySecret(r.Context(),id,map[string]string{"uuid":uuid});err!=nil{writeJSON(w,500,map[string]string{"error":"unable to securely store UUID"});return}
 	writeJSON(w,201,map[string]any{"entry_id":id,"uuid":uuid,"display":"shown_once"})
 }
+
+var _ = fmt.Sprintf
