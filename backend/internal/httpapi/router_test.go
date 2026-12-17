@@ -146,3 +146,23 @@ func TestExpiredSessionRejected(t *testing.T) {
 		t.Fatalf("expired session status = %d, want 401", rec.Code)
 	}
 }
+
+func TestNodeManagementRoutesRequireAuthAndPersist(t *testing.T) {
+	db:=testDB(t)
+	handler:=New(db)
+	unauth:=perform(handler,http.MethodGet,"/api/v1/inbounds","",nil)
+	if unauth.Code!=http.StatusUnauthorized { t.Fatalf("unauthenticated inbound list status=%d",unauth.Code) }
+	setup:=perform(handler,http.MethodPost,"/api/auth/setup",`{"username":"owner","password":"another-long-test-password"}`,nil)
+	if setup.Code!=http.StatusCreated { t.Fatalf("setup status=%d body=%s",setup.Code,setup.Body.String()) }
+	login:=perform(handler,http.MethodPost,"/api/auth/login",`{"username":"owner","password":"another-long-test-password"}`,nil)
+	if login.Code!=http.StatusOK { t.Fatalf("login status=%d body=%s",login.Code,login.Body.String()) }
+	cookies:=login.Result().Cookies();if len(cookies)!=1{t.Fatal("expected session cookie")};cookie:=cookies[0]
+	inbound:=perform(handler,http.MethodPost,"/api/v1/inbounds",`{"id":"in-1","name":"Reality 443","protocol":"vless","transport":"tcp","security":"reality","listen_address":"0.0.0.0","listen_port":443,"enabled":true}`,cookie)
+	if inbound.Code!=http.StatusOK { t.Fatalf("save inbound status=%d body=%s",inbound.Code,inbound.Body.String()) }
+	entry:=perform(handler,http.MethodPost,"/api/v1/client-entries",`{"id":"entry-1","inbound_id":"in-1","name":"US Entry","endpoint_host":"edge.example.com","endpoint_port":443,"protocol":"vless","transport":"tcp","security":"reality","template_id":"vless-reality-tcp","fingerprint":"fp-entry-1","enabled":true}`,cookie)
+	if entry.Code!=http.StatusOK { t.Fatalf("save entry status=%d body=%s",entry.Code,entry.Body.String()) }
+	list:=perform(handler,http.MethodGet,"/api/v1/client-entries","",cookie)
+	if list.Code!=http.StatusOK || !strings.Contains(list.Body.String(),"US Entry") { t.Fatalf("list entries status=%d body=%s",list.Code,list.Body.String()) }
+	del:=perform(handler,http.MethodDelete,"/api/v1/inbounds/in-1","",cookie)
+	if del.Code!=http.StatusConflict { t.Fatalf("referenced inbound delete status=%d body=%s",del.Code,del.Body.String()) }
+}
