@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 type ViewState = 'loading' | 'setup' | 'login' | 'dashboard'
@@ -11,6 +11,36 @@ const confirmPassword = ref('')
 const busy = ref(false)
 const currentUser = ref('管理员')
 const version = '0.1.0-dev'
+interface SystemMetrics {
+  cpu_percent?: number
+  memory?: { total_bytes: number; used_bytes: number; used_percent: number }
+  disk?: { total_bytes: number; used_bytes: number; used_percent: number; mount: string }
+  network?: { rx_bytes_total: number; tx_bytes_total: number; scope: string }
+  uptime_seconds?: number
+  load_average?: string[]
+  hostname?: string
+}
+const metrics = ref<SystemMetrics>({})
+let metricsTimer: number | undefined
+
+function formatBytes(value?: number) {
+  if (value === undefined || !Number.isFinite(value)) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let amount = value
+  let index = 0
+  while (amount >= 1024 && index < units.length - 1) { amount /= 1024; index++ }
+  return amount.toFixed(index === 0 ? 0 : 1) + ' ' + units[index]
+}
+
+async function refreshMetrics() {
+  try { metrics.value = await request('/api/v1/system/metrics') }
+  catch { /* Keep the dashboard usable if metrics are temporarily unavailable. */ }
+}
+
+function startMetricsPolling() {
+  void refreshMetrics()
+  if (metricsTimer === undefined) metricsTimer = window.setInterval(refreshMetrics, 10000)
+}
 
 async function request(path: string, body?: Record<string, string>) {
   const response = await fetch(path, {
@@ -37,6 +67,7 @@ async function initialize() {
       const me = await request('/api/auth/me')
       currentUser.value = me.username
       view.value = 'dashboard'
+      startMetricsPolling()
     } catch {
       view.value = 'login'
     }
@@ -65,6 +96,7 @@ async function submitAuth() {
       currentUser.value = result.username
       password.value = ''
       view.value = 'dashboard'
+      startMetricsPolling()
       ElMessage.success('登录成功')
     }
   } catch (error) {
@@ -75,6 +107,7 @@ async function submitAuth() {
 }
 
 async function logout() {
+  if (metricsTimer !== undefined) { window.clearInterval(metricsTimer); metricsTimer = undefined }
   try {
     await request('/api/auth/logout', {})
   } catch {
@@ -86,6 +119,7 @@ async function logout() {
 }
 
 onMounted(initialize)
+onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metricsTimer) })
 </script>
 
 <template>
@@ -141,22 +175,52 @@ onMounted(initialize)
           <el-tag :type="apiStatus === '运行正常' ? 'success' : 'warning'">{{ apiStatus }}</el-tag>
         </div>
         <el-row :gutter="16">
-          <el-col :xs="24" :sm="12" :lg="8">
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-card shadow="never" class="metric">
+              <div class="metric-label">CPU 使用率</div><div class="metric-value">{{ metrics.cpu_percent === undefined ? '—' : metrics.cpu_percent + '%' }}</div>
+              <div class="metric-note">{{ metrics.load_average ? '负载 ' + metrics.load_average.join(' / ') : '系统处理器' }}</div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-card shadow="never" class="metric">
+              <div class="metric-label">内存使用率</div><div class="metric-value">{{ metrics.memory ? metrics.memory.used_percent + '%' : '—' }}</div>
+              <div class="metric-note">{{ metrics.memory ? formatBytes(metrics.memory.used_bytes) + ' / ' + formatBytes(metrics.memory.total_bytes) : '等待采集' }}</div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-card shadow="never" class="metric">
+              <div class="metric-label">磁盘使用率</div><div class="metric-value">{{ metrics.disk ? metrics.disk.used_percent + '%' : '—' }}</div>
+              <div class="metric-note">{{ metrics.disk ? formatBytes(metrics.disk.used_bytes) + ' / ' + formatBytes(metrics.disk.total_bytes) : '根分区 /' }}</div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-card shadow="never" class="metric">
+              <div class="metric-label">运行时间</div><div class="metric-value">{{ metrics.uptime_seconds === undefined ? '—' : (metrics.uptime_seconds / 86400).toFixed(1) + ' 天' }}</div>
+              <div class="metric-note">{{ metrics.hostname || '主机运行状态' }}</div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-card shadow="never" class="metric">
+              <div class="metric-label">网络接收累计</div><div class="metric-value">{{ metrics.network ? formatBytes(metrics.network.rx_bytes_total) : '—' }}</div>
+              <div class="metric-note">主机网卡累计，不代表节点流量</div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="6">
+            <el-card shadow="never" class="metric">
+              <div class="metric-label">网络发送累计</div><div class="metric-value">{{ metrics.network ? formatBytes(metrics.network.tx_bytes_total) : '—' }}</div>
+              <div class="metric-note">主机网卡累计，不代表节点流量</div>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-card shadow="never" class="metric">
               <div class="metric-label">面板 API</div><div class="metric-value">{{ apiStatus }}</div>
               <div class="metric-note">Go 后端连接状态</div>
             </el-card>
           </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
+          <el-col :xs="24" :sm="12" :lg="6">
             <el-card shadow="never" class="metric">
               <div class="metric-label">sing-box</div><div class="metric-value muted">待检测</div>
               <div class="metric-note">尚未接管或修改现有服务</div>
-            </el-card>
-          </el-col>
-          <el-col :xs="24" :sm="12" :lg="8">
-            <el-card shadow="never" class="metric">
-              <div class="metric-label">数据库</div><div class="metric-value">SQLite</div>
-              <div class="metric-note">本地轻量存储</div>
             </el-card>
           </el-col>
         </el-row>
