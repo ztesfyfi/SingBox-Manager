@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"database/sql"
+	"context"
+
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/portscan"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -149,7 +152,7 @@ func TestExpiredSessionRejected(t *testing.T) {
 
 func TestNodeManagementRoutesRequireAuthAndPersist(t *testing.T) {
 	db:=testDB(t)
-	handler:=New(db)
+	handler:=newWithKeyAndScanner(db,nil,func(context.Context)([]portscan.Listener,error){return nil,nil})
 	unauth:=perform(handler,http.MethodGet,"/api/v1/inbounds","",nil)
 	if unauth.Code!=http.StatusUnauthorized { t.Fatalf("unauthenticated inbound list status=%d",unauth.Code) }
 	setup:=perform(handler,http.MethodPost,"/api/auth/setup",`{"username":"owner","password":"another-long-test-password"}`,nil)
