@@ -3,6 +3,7 @@ package singbox
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,6 +57,9 @@ func TestBuildManagedConfigAggregatesEnabledEntries(t *testing.T) {
 	if got.TLS.Reality.PrivateKey != creds.PrivateKey { t.Fatal("server private key missing from server config") }
 	if strings.Contains(string(encoded), "node.example.com") { t.Fatal("client-only endpoint leaked into server config") }
 	if strings.Contains(string(encoded), "entry-c") { t.Fatal("disabled entry leaked into server config") }
+	if _, err := exec.LookPath("sing-box"); err == nil {
+		if output, checkErr := New().CheckConfig(ctx, encoded); checkErr != nil { t.Fatalf("pinned sing-box rejected managed config: %v: %s", checkErr, output) }
+	}
 }
 
 func TestBuildManagedConfigRejectsEnabledInboundWithoutUsers(t *testing.T) {
