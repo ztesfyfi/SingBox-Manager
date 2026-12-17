@@ -30,6 +30,7 @@ func NewWithKey(db *sql.DB,key []byte)http.Handler{
 	mux.Handle("GET /api/v1/system/listeners",auth.requireSession(http.HandlerFunc(a.systemListeners)))
 	mux.Handle("GET /api/v1/sing-box/status",auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
 	mux.Handle("POST /api/v1/sing-box/check",auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
+	mux.Handle("POST /api/v1/sing-box/managed/preview",auth.requireSession(http.HandlerFunc(nodeHandlers.previewManagedConfig)))
 	mux.Handle("POST /api/v1/sing-box/reality/check",auth.requireSession(http.HandlerFunc(a.checkGeneratedRealityConfig)))
 	mux.Handle("GET /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodeHandlers.listInbounds)))
 	mux.Handle("POST /api/v1/inbounds",auth.requireSession(http.HandlerFunc(nodeHandlers.saveInbound)))
