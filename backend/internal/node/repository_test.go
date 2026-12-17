@@ -2,6 +2,8 @@ package node_test
 
 import (
 	"context"
+	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
@@ -34,4 +36,34 @@ func TestRepositoryEntryRejectsMissingInbound(t *testing.T) {
 	repo:=node.NewRepository(db)
 	entry:=node.ClientEntry{ID:"entry",InboundID:"missing",Name:"node",EndpointHost:"example.com",EndpointPort:443,Protocol:"vless",Transport:"tcp",Security:"reality",TemplateID:"template",Fingerprint:"fp",Enabled:true}
 	if err:=repo.SaveEntry(context.Background(),entry);err==nil{t.Fatal("expected missing inbound error")}
+}
+
+func TestRepositoryEncryptsSecretsAndBindsAAD(t *testing.T) {
+	ctx:=context.Background()
+	db,err:=store.Open(t.TempDir()+"/secrets.db");if err!=nil{t.Fatal(err)};defer db.Close()
+	key:=[]byte("0123456789abcdef0123456789abcdef")
+	repo:=node.NewRepositoryWithKey(db,key)
+	in:=testInbound("secure-in","127.0.0.1",8443)
+	if err:=repo.SaveInbound(ctx,in);err!=nil{t.Fatal(err)}
+	secret:=map[string]string{"private_key":"do-not-store-in-plaintext","short_id":"a1b2"}
+	if err:=repo.SaveInboundSecret(ctx,in.ID,secret);err!=nil{t.Fatal(err)}
+	var raw string
+	if err:=db.QueryRow("SELECT encrypted_payload FROM inbound_secrets WHERE inbound_id=?",in.ID).Scan(&raw);err!=nil{t.Fatal(err)}
+	if strings.Contains(raw,secret["private_key"]){t.Fatal("secret was stored in plaintext")}
+	var got map[string]string
+	if err:=repo.GetInboundSecret(ctx,in.ID,&got);err!=nil{t.Fatal(err)}
+	if got["private_key"]!=secret["private_key"]{t.Fatal("decrypted secret mismatch")}
+	wrongKeyRepo:=node.NewRepositoryWithKey(db,[]byte("abcdef0123456789abcdef0123456789"))
+	if err:=wrongKeyRepo.GetInboundSecret(ctx,in.ID,&got);err==nil{t.Fatal("expected wrong-key authentication failure")}
+	if err:=repo.GetInboundSecret(ctx,"other-inbound",&got);err!=sql.ErrNoRows{t.Fatalf("missing secret error=%v",err)}
+}
+
+func TestRepositoryPersistsIPv6Only(t *testing.T) {
+	ctx:=context.Background()
+	db,err:=store.Open(t.TempDir()+"/ipv6.db");if err!=nil{t.Fatal(err)};defer db.Close()
+	repo:=node.NewRepository(db)
+	in:=testInbound("v6","::",443);in.IPv6Only=true
+	if err:=repo.SaveInbound(ctx,in);err!=nil{t.Fatal(err)}
+	got,err:=repo.GetInbound(ctx,in.ID);if err!=nil{t.Fatal(err)}
+	if !got.IPv6Only{t.Fatal("IPv6Only flag was not persisted")}
 }
