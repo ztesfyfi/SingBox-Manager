@@ -11,15 +11,21 @@ type API struct { db *sql.DB }
 
 func New(db *sql.DB) http.Handler {
 	a := &API{db: db}
+	auth := newAuthAPI(db)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", a.health)
-	mux.HandleFunc("GET /api/v1/system/info", a.systemInfo)
+	mux.HandleFunc("GET /api/auth/status", auth.status)
+	mux.HandleFunc("POST /api/auth/setup", auth.setup)
+	mux.HandleFunc("POST /api/auth/login", auth.login)
+	mux.Handle("POST /api/auth/logout", auth.requireSession(http.HandlerFunc(auth.logout)))
+	mux.Handle("GET /api/auth/me", auth.requireSession(http.HandlerFunc(auth.me)))
+	mux.Handle("GET /api/v1/system/info", auth.requireSession(http.HandlerFunc(a.systemInfo)))
 	return securityHeaders(mux)
 }
 
 func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	if err := a.db.PingContext(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status":"degraded","database":"unavailable"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status":"degraded","database":"unavailable"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status":"ok","database":"ok","time":time.Now().UTC()})
@@ -43,6 +49,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options","nosniff")
 		w.Header().Set("X-Frame-Options","DENY")
 		w.Header().Set("Referrer-Policy","no-referrer")
+		w.Header().Set("Cache-Control","no-store")
 		next.ServeHTTP(w,r)
 	})
 }
