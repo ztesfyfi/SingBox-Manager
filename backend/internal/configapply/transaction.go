@@ -1,0 +1,85 @@
+package configapply
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+type Validator interface { Validate(context.Context,[]byte) error }
+type Activator interface { Activate(context.Context) error }
+type HealthChecker interface { Healthy(context.Context) error }
+
+type Result struct {
+	PreviousSHA256 string `json:"previous_sha256"`
+	CurrentSHA256 string `json:"current_sha256"`
+	BackupPath string `json:"backup_path"`
+	AppliedAt time.Time `json:"applied_at"`
+	RolledBack bool `json:"rolled_back"`
+}
+
+type Transaction struct { mu sync.Mutex; Validator Validator; Activator Activator; Health HealthChecker }
+
+func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expectedSHA string)(Result,error){
+	t.mu.Lock();defer t.mu.Unlock()
+	var result Result
+	if t.Validator==nil||t.Activator==nil||t.Health==nil{return result,errors.New("config apply requires validator, activator and health checker")}
+	if len(candidate)==0{return result,errors.New("candidate config is empty")}
+	path=filepath.Clean(path)
+	info,err:=os.Lstat(path);if err!=nil{return result,fmt.Errorf("stat active config: %w",err)}
+	if info.Mode()&os.ModeSymlink!=0||!info.Mode().IsRegular(){return result,errors.New("active config must be a regular non-symlink file")}
+	current,err:=os.ReadFile(path);if err!=nil{return result,fmt.Errorf("read active config: %w",err)}
+	oldHash:=digest(current);if expectedSHA==""||oldHash!=expectedSHA{return result,fmt.Errorf("active config changed since preview (expected %q, current %q)",expectedSHA,oldHash)}
+	result.PreviousSHA256=oldHash;result.CurrentSHA256=digest(candidate)
+	if err=t.Validator.Validate(ctx,candidate);err!=nil{return result,fmt.Errorf("candidate config validation failed: %w",err)}
+	dir:=filepath.Dir(path);base:=filepath.Base(path)
+	backup,err:=os.CreateTemp(dir,base+".backup-*");if err!=nil{return result,fmt.Errorf("create config backup: %w",err)}
+	result.BackupPath=backup.Name()
+	backupMode:=info.Mode().Perm()&0600
+	if backupMode==0{backupMode=0400}
+	if err=backup.Chmod(backupMode);err!=nil{backup.Close();os.Remove(result.BackupPath);return result,fmt.Errorf("secure config backup: %w",err)}
+	if _,err=backup.Write(current);err!=nil{backup.Close();os.Remove(result.BackupPath);return result,fmt.Errorf("write config backup: %w",err)}
+	if err=backup.Sync();err!=nil{backup.Close();os.Remove(result.BackupPath);return result,fmt.Errorf("sync config backup: %w",err)}
+	if err=backup.Close();err!=nil{os.Remove(result.BackupPath);return result,fmt.Errorf("close config backup: %w",err)}
+	if err=verifyFile(result.BackupPath,current);err!=nil{return result,fmt.Errorf("verify config backup: %w",err)}
+	temp,err:=os.CreateTemp(dir,base+".candidate-*");if err!=nil{return result,fmt.Errorf("create candidate config: %w",err)}
+	tempPath:=temp.Name();defer os.Remove(tempPath)
+	mode:=info.Mode().Perm()&0600;if mode==0{mode=0600}
+	if err=temp.Chmod(mode);err!=nil{temp.Close();return result,fmt.Errorf("secure candidate config: %w",err)}
+	if _,err=temp.Write(candidate);err!=nil{temp.Close();return result,fmt.Errorf("write candidate config: %w",err)}
+	if err=temp.Sync();err!=nil{temp.Close();return result,fmt.Errorf("sync candidate config: %w",err)}
+	if err=temp.Close();err!=nil{return result,fmt.Errorf("close candidate config: %w",err)}
+	if err=os.Rename(tempPath,path);err!=nil{return result,fmt.Errorf("atomically replace active config: %w",err)}
+	if err=syncDir(dir);err!=nil{return result,t.rollback(path,result.BackupPath,result,fmt.Errorf("sync config directory: %w",err))}
+	if err=t.Activator.Activate(ctx);err!=nil{return result,t.rollback(path,result.BackupPath,result,fmt.Errorf("activate updated service: %w",err))}
+	if err=t.Health.Healthy(ctx);err!=nil{return result,t.rollback(path,result.BackupPath,result,fmt.Errorf("service health check failed: %w",err))}
+	result.AppliedAt=time.Now().UTC();return result,nil
+}
+
+func(t *Transaction)rollback(path,backupPath string,result Result,cause error)(Result,error){
+	dir:=filepath.Dir(path);src,err:=os.Open(backupPath);if err!=nil{return result,fmt.Errorf("%v; rollback failed opening backup: %w",cause,err)};defer src.Close()
+	info,err:=src.Stat();if err!=nil{return result,fmt.Errorf("%v; rollback failed stat backup: %w",cause,err)}
+	temp,err:=os.CreateTemp(dir,filepath.Base(path)+".rollback-*");if err!=nil{return result,fmt.Errorf("%v; rollback failed creating temp file: %w",cause,err)}
+	tmp:=temp.Name();defer os.Remove(tmp)
+	if err=temp.Chmod(info.Mode().Perm());err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed chmod: %w",cause,err)}
+	if _,err=io.Copy(temp,src);err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed copying backup: %w",cause,err)}
+	if err=temp.Sync();err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed syncing backup: %w",cause,err)}
+	if err=temp.Close();err!=nil{return result,fmt.Errorf("%v; rollback failed closing backup: %w",cause,err)}
+	if err=os.Rename(tmp,path);err!=nil{return result,fmt.Errorf("%v; rollback failed replacing active config: %w",cause,err)}
+	if err=syncDir(dir);err!=nil{return result,fmt.Errorf("%v; rollback failed syncing directory: %w",cause,err)}
+	result.RolledBack=true
+	if err=t.Activator.Activate(context.Background());err!=nil{return result,fmt.Errorf("%v; rollback restored file but service activation failed: %w",cause,err)}
+	if err=t.Health.Healthy(context.Background());err!=nil{return result,fmt.Errorf("%v; rollback restored file but service health failed: %w",cause,err)}
+	return result,cause
+}
+
+func verifyFile(path string,expected []byte)error{actual,err:=os.ReadFile(path);if err!=nil{return err};if digest(actual)!=digest(expected){return errors.New("backup checksum mismatch")};return nil}
+func digest(v []byte)string{sum:=sha256.Sum256(v);return hex.EncodeToString(sum[:])}
+func syncDir(path string)error{dir,err:=os.Open(path);if err!=nil{return err};defer dir.Close();return dir.Sync()}
