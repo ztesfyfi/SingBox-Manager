@@ -38,7 +38,8 @@ func BuildVLESSRealityInbound(o RealityInboundOptions)(map[string]any,error){
 func BuildVLESSRealityClient(o RealityClientOptions)(map[string]any,error){
 	if strings.TrimSpace(o.Server)==""||o.ServerPort==0||strings.TrimSpace(o.ServerName)==""{return nil,fmt.Errorf("server, server port and server name are required")};if !validUUID(o.UUID){return nil,fmt.Errorf("valid VLESS UUID is required")};if o.Flow!=""&&o.Flow!="xtls-rprx-vision"{return nil,fmt.Errorf("unsupported VLESS flow %q",o.Flow)}
 	p,err:=base64.RawURLEncoding.DecodeString(o.PublicKey);if err!=nil||len(p)!=32{return nil,fmt.Errorf("invalid reality public key")};if len(o.ShortID)>8||len(o.ShortID)%2!=0{return nil,fmt.Errorf("reality short id must contain 0-8 even hexadecimal characters")};if _,err:=hex.DecodeString(o.ShortID);err!=nil{return nil,fmt.Errorf("invalid reality short id")}
-	tls:=map[string]any{"enabled":true,"server_name":o.ServerName,"reality":map[string]any{"enabled":true,"public_key":o.PublicKey,"short_id":o.ShortID}};out:=map[string]any{"type":"vless","server":o.Server,"server_port":o.ServerPort,"uuid":o.UUID,"network":"tcp","tls":tls};if o.Tag!=""{out["tag"]=o.Tag};if o.Flow!=""{out["flow"]=o.Flow};return out,nil
+	tls:=map[string]any{"enabled":true,"server_name":o.ServerName,"utls":map[string]any{"enabled":true,"fingerprint":"chrome"},"reality":map[string]any{"enabled":true,"public_key":o.PublicKey,"short_id":o.ShortID}}
+	out:=map[string]any{"type":"vless","server":o.Server,"server_port":o.ServerPort,"uuid":o.UUID,"network":"tcp","tls":tls};if o.Tag!=""{out["tag"]=o.Tag};if o.Flow!=""{out["flow"]=o.Flow};return out,nil
 }
 func validateRealityServerCredentials(c RealityCredentials)error{
 	privateBytes,err:=base64.RawURLEncoding.DecodeString(c.PrivateKey);if err!=nil||len(privateBytes)!=32{return fmt.Errorf("invalid reality private key")}
