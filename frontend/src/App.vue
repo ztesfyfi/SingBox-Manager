@@ -1,22 +1,120 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 
+type ViewState = 'loading' | 'setup' | 'login' | 'dashboard'
+const view = ref<ViewState>('loading')
 const apiStatus = ref('检查中')
-const version = ref('0.1.0-dev')
+const username = ref('')
+const password = ref('')
+const confirmPassword = ref('')
+const busy = ref(false)
+const currentUser = ref('管理员')
+const version = '0.1.0-dev'
 
-onMounted(async () => {
+async function request(path: string, body?: Record<string, string>) {
+  const response = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    credentials: 'include',
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(result.error || '请求失败')
+  return result
+}
+
+async function initialize() {
   try {
-    const response = await fetch('/api/health')
-    const result = await response.json()
-    apiStatus.value = result.status === 'ok' ? '运行正常' : '异常'
+    const health = await request('/api/health')
+    apiStatus.value = health.status === 'ok' ? '运行正常' : '异常'
+    const status = await request('/api/auth/status')
+    if (!status.initialized) {
+      view.value = 'setup'
+      return
+    }
+    try {
+      const me = await request('/api/auth/me')
+      currentUser.value = me.username
+      view.value = 'dashboard'
+    } catch {
+      view.value = 'login'
+    }
   } catch {
     apiStatus.value = '未连接'
+    view.value = 'login'
   }
-})
+}
+
+async function submitAuth() {
+  if (busy.value) return
+  if (view.value === 'setup' && password.value !== confirmPassword.value) {
+    ElMessage.error('两次输入的密码不一致')
+    return
+  }
+  busy.value = true
+  try {
+    if (view.value === 'setup') {
+      await request('/api/auth/setup', { username: username.value, password: password.value })
+      ElMessage.success('管理员创建成功，请登录')
+      password.value = ''
+      confirmPassword.value = ''
+      view.value = 'login'
+    } else {
+      const result = await request('/api/auth/login', { username: username.value, password: password.value })
+      currentUser.value = result.username
+      password.value = ''
+      view.value = 'dashboard'
+      ElMessage.success('登录成功')
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '操作失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function logout() {
+  try {
+    await request('/api/auth/logout', {})
+  } catch {
+    // The local view is cleared even if the session has already expired.
+  }
+  username.value = ''
+  password.value = ''
+  view.value = 'login'
+}
+
+onMounted(initialize)
 </script>
 
 <template>
-  <el-container class="layout">
+  <div v-if="view === 'loading'" class="loading-screen">正在连接 SingBox-Manager…</div>
+
+  <div v-else-if="view === 'setup' || view === 'login'" class="auth-screen">
+    <el-card class="auth-card" shadow="never">
+      <div class="auth-brand">SingBox<span>Manager</span></div>
+      <h1>{{ view === 'setup' ? '初始化管理员' : '管理员登录' }}</h1>
+      <p class="auth-desc">{{ view === 'setup' ? '首次使用，请创建唯一的管理员账户。' : '登录以管理你的 sing-box 服务器。' }}</p>
+      <el-form label-position="top" @submit.prevent="submitAuth">
+        <el-form-item label="用户名">
+          <el-input v-model="username" autocomplete="username" placeholder="3-32 位字母、数字、_ 或 -" />
+        </el-form-item>
+        <el-form-item label="密码">
+          <el-input v-model="password" type="password" show-password :autocomplete="view === 'setup' ? 'new-password' : 'current-password'" placeholder="至少 12 位" @keyup.enter="submitAuth" />
+        </el-form-item>
+        <el-form-item v-if="view === 'setup'" label="确认密码">
+          <el-input v-model="confirmPassword" type="password" show-password autocomplete="new-password" placeholder="再次输入密码" @keyup.enter="submitAuth" />
+        </el-form-item>
+        <el-button type="primary" class="auth-submit" :loading="busy" @click="submitAuth">
+          {{ view === 'setup' ? '创建管理员' : '登录' }}
+        </el-button>
+      </el-form>
+      <div class="auth-foot">API 状态：{{ apiStatus }} · {{ version }}</div>
+    </el-card>
+  </div>
+
+  <el-container v-else class="layout">
     <el-aside width="220px" class="sidebar">
       <div class="brand">SingBox<span>Manager</span></div>
       <el-menu default-active="overview" class="menu">
@@ -31,7 +129,11 @@ onMounted(async () => {
     <el-container>
       <el-header class="topbar">
         <span>控制台 / 总览</span>
-        <el-tag type="info" effect="plain">版本 {{ version }}</el-tag>
+        <div class="top-actions">
+          <el-tag type="info" effect="plain">版本 {{ version }}</el-tag>
+          <span class="user-label">{{ currentUser }}</span>
+          <el-button text @click="logout">退出</el-button>
+        </div>
       </el-header>
       <el-main class="content">
         <div class="page-heading">
@@ -60,7 +162,7 @@ onMounted(async () => {
         </el-row>
         <el-card shadow="never" class="notice">
           <template #header>安全提示</template>
-          当前为开发框架，尚未启用公网登录入口。部署时请保持后端仅监听 127.0.0.1，并通过 HTTPS 反向代理访问。不要在未备份和确认的情况下接管现有 Hiddify 服务。
+          当前版本已启用管理员登录。部署时请保持后端仅监听 127.0.0.1，并通过 HTTPS 反向代理访问。不要在未备份和确认的情况下接管现有 Hiddify 服务。
         </el-card>
       </el-main>
     </el-container>
