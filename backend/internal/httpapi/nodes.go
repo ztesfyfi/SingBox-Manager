@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 
@@ -51,10 +49,10 @@ func (a *nodeAPI) listEntries(w http.ResponseWriter,r *http.Request){v,e:=a.repo
 func (a *nodeAPI) saveEntry(w http.ResponseWriter,r *http.Request){
 	var q entryRequest;if !decodeJSON(w,r,&q){return}
 	v:=node.ClientEntry{ID:strings.TrimSpace(q.ID),InboundID:strings.TrimSpace(q.InboundID),Name:strings.TrimSpace(q.Name),EndpointHost:strings.TrimSpace(q.EndpointHost),EndpointPort:q.EndpointPort,Protocol:q.Protocol,Transport:q.Transport,Security:q.Security,TemplateID:q.TemplateID,Fingerprint:q.Fingerprint,Enabled:q.Enabled,SortOrder:q.SortOrder}
-	if e:=a.repo.SaveEntry(r.Context(),v);e!=nil{status:=400;if errors.Is(e,errors.ErrUnsupported){status=400};writeJSON(w,status,map[string]string{"error":e.Error()});return}
+	if e:=a.repo.SaveEntry(r.Context(),v);e!=nil{writeJSON(w,400,map[string]string{"error":e.Error()});return}
 	writeJSON(w,200,map[string]any{"saved":true,"id":v.ID})
 }
 func (a *nodeAPI) deleteEntry(w http.ResponseWriter,r *http.Request){
 	id:=strings.TrimSpace(r.PathValue("id"));if id==""{writeJSON(w,400,map[string]string{"error":"id required"});return}
-	if e:=a.repo.DeleteEntry(r.Context(),id);e!=nil{if errors.Is(e,json.InvalidUnmarshalError{}){writeJSON(w,400,map[string]string{"error":"invalid id"});return};writeJSON(w,404,map[string]string{"error":"entry not found"});return};writeJSON(w,200,map[string]bool{"deleted":true})
+	if e:=a.repo.DeleteEntry(r.Context(),id);e!=nil{writeJSON(w,404,map[string]string{"error":"entry not found"});return};writeJSON(w,200,map[string]bool{"deleted":true})
 }
