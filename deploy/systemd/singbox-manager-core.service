@@ -1,0 +1,33 @@
+[Unit]
+Description=SingBox-Manager managed sing-box core
+Documentation=https://github.com/ztesfyfi/SingBox-Manager
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=singbox-core
+Group=singbox-core
+ExecStart=/usr/bin/sing-box run -c /etc/singbox-manager/sing-box.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadOnlyPaths=/etc/singbox-manager/sing-box.json
+StateDirectory=singbox-manager-core
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/singbox-manager-core
+
+[Install]
+WantedBy=multi-user.target
