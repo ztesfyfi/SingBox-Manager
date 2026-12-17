@@ -25,11 +25,10 @@ func GenerateRealityServerCredentials()(RealityServerCredentials,error){
 }
 func GenerateVLESSUUID()(string,error){b:=make([]byte,16);if _,err:=rand.Read(b);err!=nil{return "",fmt.Errorf("generate UUID: %w",err)};b[6]=(b[6]&0x0f)|0x40;b[8]=(b[8]&0x3f)|0x80;return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",b[0:4],b[4:6],b[6:8],b[8:10],b[10:16]),nil}
 func GenerateRealityCredentials()(RealityCredentials,error){s,err:=GenerateRealityServerCredentials();if err!=nil{return RealityCredentials{},err};u,err:=GenerateVLESSUUID();if err!=nil{return RealityCredentials{},err};return RealityCredentials{PrivateKey:s.PrivateKey,PublicKey:s.PublicKey,ShortID:s.ShortID,UUID:u},nil}
-
 func BuildVLESSRealityInbound(o RealityInboundOptions)(map[string]any,error){
 	if strings.TrimSpace(o.Tag)==""||o.ListenPort==0{return nil,fmt.Errorf("inbound tag and listen port are required")}
 	if _,err:=netip.ParseAddr(o.Listen);err!=nil{return nil,fmt.Errorf("listen must be an IP address: %w",err)}
-	if !validHandshakeHost(o.HandshakeServer)||o.HandshakePort==0{return nil,fmt.Errorf("valid REALITY handshake server and port are required")}
+	if !ValidHandshakeHost(o.HandshakeServer)||o.HandshakePort==0{return nil,fmt.Errorf("valid REALITY handshake server and port are required")}
 	if err:=validateRealityServerCredentials(o.Credentials);err!=nil{return nil,err}
 	if len(o.Users)==0{return nil,fmt.Errorf("at least one VLESS user is required")}
 	users:=make([]map[string]string,0,len(o.Users));seen:=map[string]bool{}
@@ -44,12 +43,11 @@ func BuildVLESSRealityClient(o RealityClientOptions)(map[string]any,error){
 func validateRealityServerCredentials(c RealityCredentials)error{
 	privateBytes,err:=base64.RawURLEncoding.DecodeString(c.PrivateKey);if err!=nil||len(privateBytes)!=32{return fmt.Errorf("invalid reality private key")}
 	publicBytes,err:=base64.RawURLEncoding.DecodeString(c.PublicKey);if err!=nil||len(publicBytes)!=32{return fmt.Errorf("invalid reality public key")}
-	privateKey,err:=ecdh.X25519().NewPrivateKey(privateBytes);if err!=nil{return fmt.Errorf("invalid reality private key")}
-	if !bytes.Equal(privateKey.PublicKey().Bytes(),publicBytes){return fmt.Errorf("reality public key does not match private key")}
+	privateKey,err:=ecdh.X25519().NewPrivateKey(privateBytes);if err!=nil{return fmt.Errorf("invalid reality private key")};if !bytes.Equal(privateKey.PublicKey().Bytes(),publicBytes){return fmt.Errorf("reality public key does not match private key")}
 	if len(c.ShortID)>8||len(c.ShortID)%2!=0{return fmt.Errorf("reality short id must contain 0-8 even hexadecimal characters")};if _,err:=hex.DecodeString(c.ShortID);err!=nil{return fmt.Errorf("invalid reality short id")};return nil
 }
 func validateRealityCredentials(c RealityCredentials)error{if err:=validateRealityServerCredentials(c);err!=nil{return err};if !validUUID(c.UUID){return fmt.Errorf("invalid VLESS UUID")};return nil}
-func validHandshakeHost(host string)bool{
+func ValidHandshakeHost(host string)bool{
 	if strings.TrimSpace(host)!=host||host==""{return false};if _,err:=netip.ParseAddr(host);err==nil{return true};if len(host)>253{return false}
 	for _,label:=range strings.Split(host,"."){if len(label)==0||len(label)>63||label[0]=='-'||label[len(label)-1]=='-'{return false};for _,r:=range label{if !(r>='a'&&r<='z'||r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='-'){return false}}};return true
 }
