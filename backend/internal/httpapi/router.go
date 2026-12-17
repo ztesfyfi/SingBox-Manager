@@ -7,12 +7,14 @@ import (
 	"time"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
 )
 
 type API struct { db *sql.DB; singbox *singbox.Manager }
 
 func New(db *sql.DB) http.Handler {
 	a := &API{db: db, singbox: singbox.New()}
+	nodes := &nodeAPI{repo: node.NewRepository(db)}
 	auth := newAuthAPI(db)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", a.health)
@@ -25,6 +27,12 @@ func New(db *sql.DB) http.Handler {
 	mux.Handle("GET /api/v1/system/metrics", auth.requireSession(http.HandlerFunc(a.systemMetrics)))
 	mux.Handle("GET /api/v1/sing-box/status", auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
 	mux.Handle("POST /api/v1/sing-box/check", auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
+	mux.Handle("GET /api/v1/inbounds", auth.requireSession(http.HandlerFunc(nodes.listInbounds)))
+	mux.Handle("POST /api/v1/inbounds", auth.requireSession(http.HandlerFunc(nodes.saveInbound)))
+	mux.Handle("DELETE /api/v1/inbounds/{id}", auth.requireSession(http.HandlerFunc(nodes.deleteInbound)))
+	mux.Handle("GET /api/v1/client-entries", auth.requireSession(http.HandlerFunc(nodes.listEntries)))
+	mux.Handle("POST /api/v1/client-entries", auth.requireSession(http.HandlerFunc(nodes.saveEntry)))
+	mux.Handle("DELETE /api/v1/client-entries/{id}", auth.requireSession(http.HandlerFunc(nodes.deleteEntry)))
 	return securityHeaders(mux)
 }
 
