@@ -18,6 +18,11 @@ jobs:
         with:
           go-version: '1.23'
           cache-dependency-path: backend/go.mod
+      - name: Install pinned sing-box for REALITY compatibility tests
+        run: |
+          curl -fsSL https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64-glibc.tar.gz -o /tmp/sing-box.tar.gz
+          tar -xzf /tmp/sing-box.tar.gz -C /tmp
+          echo "/tmp/sing-box-1.14.9-linux-amd64-glibc" >> "$GITHUB_PATH"
       - name: Download dependencies
         working-directory: backend
         run: go mod tidy
