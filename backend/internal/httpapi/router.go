@@ -56,7 +56,7 @@ func (a *API) systemMetrics(w http.ResponseWriter, r *http.Request) {
 func (a *API) systemInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"app":"SingBox-Manager", "version":"0.1.0-dev",
-		"sing_box":map[string]any{"detected":false,"message":"检测模块将在后续迭代接入"},
+		"sing_box":a.singbox.Status(r.Context()),
 	})
 }
 
