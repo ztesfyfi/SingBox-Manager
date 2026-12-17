@@ -58,9 +58,9 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	latest,err:=os.ReadFile(path);if err!=nil{return result,fmt.Errorf("recheck active config before replace: %w",err)}
 	if digest(latest)!=oldHash{return result,errors.New("active config changed during apply; refusing to overwrite external update")}
 	if err=os.Rename(tempPath,path);err!=nil{return result,fmt.Errorf("atomically replace active config: %w",err)}
-	if err=syncDir(dir);err!=nil{return result,t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("sync config directory: %w",err))}
-	if err=t.Activator.Activate(ctx);err!=nil{return result,t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("activate updated service: %w",err))}
-	if err=t.Health.Healthy(ctx);err!=nil{return result,t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("service health check failed: %w",err))}
+	if err=syncDir(dir);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("sync config directory: %w",err));return rolled,rollbackErr}
+	if err=t.Activator.Activate(ctx);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("activate updated service: %w",err));return rolled,rollbackErr}
+	if err=t.Health.Healthy(ctx);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("service health check failed: %w",err));return rolled,rollbackErr}
 	result.AppliedAt=time.Now().UTC();return result,nil
 }
 
