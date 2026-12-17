@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,8 +25,10 @@ func TestGeneratedRealityConfigValidation(t *testing.T){
 	if uuid.Code!=http.StatusCreated{t.Fatalf("uuid=%d %s",uuid.Code,uuid.Body.String())}
 	export:=perform(handler,http.MethodGet,"/api/v1/client-entries/entry-check/sing-box","",cookie)
 	if export.Code!=http.StatusOK{t.Fatalf("client export=%d %s",export.Code,export.Body.String())}
-	if !containsAll(export.Body.String(),`"format":"sing-box-outbound-json"`,`"public_key"`,`"server_name"`,`www.example.com`){t.Fatalf("incomplete client config: %s",export.Body.String())}
-	if strings.Contains(export.Body.String(),"private_key"){t.Fatalf("client export leaked server private key: %s",export.Body.String())}
+	var exported struct{Format string `json:"format"`;Config string `json:"config"`}
+	if err:=json.Unmarshal(export.Body.Bytes(),&exported);err!=nil{t.Fatal(err)}
+	if exported.Format!="sing-box-outbound-json"||!containsAll(exported.Config,`"public_key"`,`"server_name"`,`"www.example.com"`,`"utls"`,`"chrome"`){t.Fatalf("incomplete client config: %s",exported.Config)}
+	if strings.Contains(exported.Config,"private_key"){t.Fatalf("client export leaked server private key: %s",exported.Config)}
 	binDir:=t.TempDir();binary:=filepath.Join(binDir,"sing-box")
 	if err:=os.WriteFile(binary,[]byte("#!/bin/sh\nexit 0\n"),0700);err!=nil{t.Fatal(err)}
 	t.Setenv("PATH",binDir)
