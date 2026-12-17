@@ -44,67 +44,79 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateSecretsV3(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
+func migrationApplied(db *sql.DB, version int) (bool, error) {
+	var count int
+	err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations WHERE version=?", version).Scan(&count)
+	return count != 0, err
+}
+
 func migrateInboundEntryV2(db *sql.DB) error {
-	var applied int
-	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations WHERE version = 2").Scan(&applied); err != nil {
-		return fmt.Errorf("check migration 2: %w", err)
-	}
-	if applied != 0 {
-		return nil
-	}
+	applied, err := migrationApplied(db, 2)
+	if err != nil { return fmt.Errorf("check migration 2: %w", err) }
+	if applied { return nil }
 	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin migration 2: %w", err)
-	}
+	if err != nil { return fmt.Errorf("begin migration 2: %w", err) }
 	statements := []string{
 		`CREATE TABLE inbounds (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			protocol TEXT NOT NULL,
-			transport TEXT NOT NULL,
-			security TEXT NOT NULL,
-			listen_address TEXT NOT NULL,
+			id TEXT PRIMARY KEY, name TEXT NOT NULL, protocol TEXT NOT NULL, transport TEXT NOT NULL,
+			security TEXT NOT NULL, listen_address TEXT NOT NULL,
 			listen_port INTEGER NOT NULL CHECK(listen_port BETWEEN 1 AND 65535),
-			config_json TEXT NOT NULL,
-			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+			config_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
 			config_version INTEGER NOT NULL DEFAULT 1,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`CREATE INDEX idx_inbounds_listener ON inbounds(listen_address, listen_port)`,
 		`CREATE TABLE client_entries (
-			id TEXT PRIMARY KEY,
-			inbound_id TEXT NOT NULL REFERENCES inbounds(id) ON DELETE RESTRICT,
-			name TEXT NOT NULL,
-			endpoint_host TEXT NOT NULL,
+			id TEXT PRIMARY KEY, inbound_id TEXT NOT NULL REFERENCES inbounds(id) ON DELETE RESTRICT,
+			name TEXT NOT NULL, endpoint_host TEXT NOT NULL,
 			endpoint_port INTEGER NOT NULL CHECK(endpoint_port BETWEEN 1 AND 65535),
-			protocol TEXT NOT NULL,
-			transport TEXT NOT NULL,
-			security TEXT NOT NULL,
-			client_config_json TEXT NOT NULL DEFAULT '{}',
-			template_id TEXT NOT NULL,
-			fingerprint TEXT NOT NULL UNIQUE,
-			category_tags TEXT NOT NULL DEFAULT '[]',
-			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
-			sort_order INTEGER NOT NULL DEFAULT 0,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+			protocol TEXT NOT NULL, transport TEXT NOT NULL, security TEXT NOT NULL,
+			client_config_json TEXT NOT NULL DEFAULT '{}', template_id TEXT NOT NULL,
+			fingerprint TEXT NOT NULL UNIQUE, category_tags TEXT NOT NULL DEFAULT '[]',
+			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`CREATE INDEX idx_client_entries_inbound ON client_entries(inbound_id)`,
 		`CREATE INDEX idx_client_entries_enabled_order ON client_entries(enabled, sort_order)`,
 		`INSERT INTO schema_migrations(version) VALUES (2)`,
 	}
 	for _, statement := range statements {
-		if _, err := tx.Exec(statement); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("apply migration 2: %w", err)
-		}
+		if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 2: %w", err) }
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit migration 2: %w", err)
+	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 2: %w", err) }
+	return nil
+}
+
+func migrateSecretsV3(db *sql.DB) error {
+	applied, err := migrationApplied(db, 3)
+	if err != nil { return fmt.Errorf("check migration 3: %w", err) }
+	if applied { return nil }
+	tx, err := db.Begin()
+	if err != nil { return fmt.Errorf("begin migration 3: %w", err) }
+	statements := []string{
+		`ALTER TABLE inbounds ADD COLUMN ipv6_only INTEGER NOT NULL DEFAULT 0 CHECK(ipv6_only IN (0,1))`,
+		`CREATE TABLE inbound_secrets (
+			inbound_id TEXT PRIMARY KEY REFERENCES inbounds(id) ON DELETE CASCADE,
+			encrypted_payload TEXT NOT NULL,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE client_entry_secrets (
+			entry_id TEXT PRIMARY KEY REFERENCES client_entries(id) ON DELETE CASCADE,
+			encrypted_payload TEXT NOT NULL,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`INSERT INTO schema_migrations(version) VALUES (3)`,
 	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 3: %w", err) }
+	}
+	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 3: %w", err) }
 	return nil
 }
