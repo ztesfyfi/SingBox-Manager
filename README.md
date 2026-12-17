@@ -1,2 +1,2 @@
-# 1
+好
 SingBox-Manager
