@@ -52,10 +52,10 @@ From the repository:
 ```sh
 cd backend
 go build -o /usr/local/bin/singbox-manager ./cmd/server
-install -m 0755 /usr/local/bin/singbox-manager /usr/local/bin/singbox-manager
+chmod 0755 /usr/local/bin/singbox-manager
 ```
 
-The binary install command above assumes the build output is already at that path. If building elsewhere, copy the resulting binary to `/usr/local/bin/singbox-manager`.
+If building elsewhere, copy the resulting binary to `/usr/local/bin/singbox-manager` and set mode `0755`.
 
 ## 4. Install units and the narrowly scoped polkit rule
 
