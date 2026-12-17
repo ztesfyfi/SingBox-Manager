@@ -42,8 +42,7 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	dir:=filepath.Dir(path);base:=filepath.Base(path)
 	backup,err:=os.CreateTemp(dir,base+".backup-*");if err!=nil{return result,fmt.Errorf("create config backup: %w",err)}
 	result.BackupPath=backup.Name()
-	backupMode:=info.Mode().Perm()&0600
-	if backupMode==0{backupMode=0400}
+	backupMode:=info.Mode().Perm()&0600;if backupMode==0{backupMode=0400}
 	if err=backup.Chmod(backupMode);err!=nil{backup.Close();os.Remove(result.BackupPath);return result,fmt.Errorf("secure config backup: %w",err)}
 	if _,err=backup.Write(current);err!=nil{backup.Close();os.Remove(result.BackupPath);return result,fmt.Errorf("write config backup: %w",err)}
 	if err=backup.Sync();err!=nil{backup.Close();os.Remove(result.BackupPath);return result,fmt.Errorf("sync config backup: %w",err)}
@@ -56,14 +55,16 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	if _,err=temp.Write(candidate);err!=nil{temp.Close();return result,fmt.Errorf("write candidate config: %w",err)}
 	if err=temp.Sync();err!=nil{temp.Close();return result,fmt.Errorf("sync candidate config: %w",err)}
 	if err=temp.Close();err!=nil{return result,fmt.Errorf("close candidate config: %w",err)}
+	latest,err:=os.ReadFile(path);if err!=nil{return result,fmt.Errorf("recheck active config before replace: %w",err)}
+	if digest(latest)!=oldHash{return result,errors.New("active config changed during apply; refusing to overwrite external update")}
 	if err=os.Rename(tempPath,path);err!=nil{return result,fmt.Errorf("atomically replace active config: %w",err)}
-	if err=syncDir(dir);err!=nil{return result,t.rollback(path,result.BackupPath,result,fmt.Errorf("sync config directory: %w",err))}
-	if err=t.Activator.Activate(ctx);err!=nil{return result,t.rollback(path,result.BackupPath,result,fmt.Errorf("activate updated service: %w",err))}
-	if err=t.Health.Healthy(ctx);err!=nil{return result,t.rollback(path,result.BackupPath,result,fmt.Errorf("service health check failed: %w",err))}
+	if err=syncDir(dir);err!=nil{return result,t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("sync config directory: %w",err))}
+	if err=t.Activator.Activate(ctx);err!=nil{return result,t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("activate updated service: %w",err))}
+	if err=t.Health.Healthy(ctx);err!=nil{return result,t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("service health check failed: %w",err))}
 	result.AppliedAt=time.Now().UTC();return result,nil
 }
 
-func(t *Transaction)rollback(path,backupPath string,result Result,cause error)(Result,error){
+func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result Result,cause error)(Result,error){
 	dir:=filepath.Dir(path);src,err:=os.Open(backupPath);if err!=nil{return result,fmt.Errorf("%v; rollback failed opening backup: %w",cause,err)};defer src.Close()
 	info,err:=src.Stat();if err!=nil{return result,fmt.Errorf("%v; rollback failed stat backup: %w",cause,err)}
 	temp,err:=os.CreateTemp(dir,filepath.Base(path)+".rollback-*");if err!=nil{return result,fmt.Errorf("%v; rollback failed creating temp file: %w",cause,err)}
@@ -75,8 +76,8 @@ func(t *Transaction)rollback(path,backupPath string,result Result,cause error)(R
 	if err=os.Rename(tmp,path);err!=nil{return result,fmt.Errorf("%v; rollback failed replacing active config: %w",cause,err)}
 	if err=syncDir(dir);err!=nil{return result,fmt.Errorf("%v; rollback failed syncing directory: %w",cause,err)}
 	result.RolledBack=true
-	if err=t.Activator.Activate(context.Background());err!=nil{return result,fmt.Errorf("%v; rollback restored file but service activation failed: %w",cause,err)}
-	if err=t.Health.Healthy(context.Background());err!=nil{return result,fmt.Errorf("%v; rollback restored file but service health failed: %w",cause,err)}
+	if err=t.Activator.Activate(ctx);err!=nil{return result,fmt.Errorf("%v; rollback restored file but service activation failed: %w",cause,err)}
+	if err=t.Health.Healthy(ctx);err!=nil{return result,fmt.Errorf("%v; rollback restored file but service health failed: %w",cause,err)}
 	return result,cause
 }
 
