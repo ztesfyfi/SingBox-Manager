@@ -21,6 +21,8 @@ interface SystemMetrics {
   hostname?: string
 }
 const metrics = ref<SystemMetrics>({})
+const singBoxStatus = ref<{installed:boolean;version?:string;service:string;config?:string;message?:string}>({installed:false,service:'检测中'})
+const checkingConfig = ref(false)
 let metricsTimer: number | undefined
 
 function formatBytes(value?: number) {
@@ -35,6 +37,21 @@ function formatBytes(value?: number) {
 async function refreshMetrics() {
   try { metrics.value = await request('/api/v1/system/metrics') }
   catch { /* Keep the dashboard usable if metrics are temporarily unavailable. */ }
+  try { singBoxStatus.value = await request('/api/v1/sing-box/status') }
+  catch { /* The panel remains available if sing-box detection fails. */ }
+}
+
+async function checkSingBoxConfig() {
+  if (checkingConfig.value) return
+  checkingConfig.value = true
+  try {
+    const result = await request('/api/v1/sing-box/check', {})
+    ElMessage.success(result.output || '配置检查通过')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '配置检查失败')
+  } finally {
+    checkingConfig.value = false
+  }
 }
 
 function startMetricsPolling() {
@@ -219,15 +236,16 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
           </el-col>
           <el-col :xs="24" :sm="12" :lg="6">
             <el-card shadow="never" class="metric">
-              <div class="metric-label">sing-box</div><div class="metric-value muted">待检测</div>
-              <div class="metric-note">尚未接管或修改现有服务</div>
+              <div class="metric-label">sing-box</div><div class="metric-value" :class="{ muted: !singBoxStatus.installed }">{{ singBoxStatus.installed ? '已安装' : '未检测到' }}</div>
+              <div class="metric-note">{{ singBoxStatus.version || singBoxStatus.message || singBoxStatus.service }}</div>
             </el-card>
           </el-col>
         </el-row>
         <el-card shadow="never" class="notice">
           <template #header>安全提示</template>
-          当前版本已启用管理员登录。部署时请保持后端仅监听 127.0.0.1，并通过 HTTPS 反向代理访问。不要在未备份和确认的情况下接管现有 Hiddify 服务。
+          当前版本已启用管理员登录。部署时请保持后端仅监听 127.0.0.1，并通过 HTTPS 反向代理访问。网络统计是主机网卡累计值，不代表节点流量。sing-box 检测和配置检查为只读操作，不会启动、停止或修改现有服务。
         </el-card>
+        <div class="action-row"><el-button type="primary" plain :loading="checkingConfig" :disabled="!singBoxStatus.installed || !singBoxStatus.config" @click="checkSingBoxConfig">检查 sing-box 配置</el-button><span class="action-note">{{ singBoxStatus.config || '未发现默认配置文件' }}</span></div>
       </el-main>
     </el-container>
   </el-container>
