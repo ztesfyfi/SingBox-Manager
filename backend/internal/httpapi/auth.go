@@ -165,6 +165,13 @@ func (a *authAPI) locked(ip string) bool {
 func (a *authAPI) recordFailure(ip string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if len(a.failures) >= 4096 {
+		now := time.Now()
+		for key, item := range a.failures {
+			if now.After(item.until) { delete(a.failures, key) }
+		}
+		if len(a.failures) >= 4096 { return }
+	}
 	f := a.failures[ip]
 	if f.count == 0 || time.Now().After(f.until) { f = loginFailure{until:time.Now().Add(15*time.Minute)} }
 	f.count++
