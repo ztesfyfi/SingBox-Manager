@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -50,8 +51,11 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	if err=verifyFile(result.BackupPath,current);err!=nil{return result,fmt.Errorf("verify config backup: %w",err)}
 	temp,err:=os.CreateTemp(dir,base+".candidate-*");if err!=nil{return result,fmt.Errorf("create candidate config: %w",err)}
 	tempPath:=temp.Name();defer os.Remove(tempPath)
-	mode:=info.Mode().Perm()&0600;if mode==0{mode=0600}
-	if err=temp.Chmod(mode);err!=nil{temp.Close();return result,fmt.Errorf("secure candidate config: %w",err)}
+	mode:=info.Mode().Perm()&0777
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		if err=temp.Chown(int(stat.Uid),int(stat.Gid));err!=nil{temp.Close();return result,fmt.Errorf("preserve candidate config ownership: %w",err)}
+	}
+	if err=temp.Chmod(mode);err!=nil{temp.Close();return result,fmt.Errorf("preserve candidate config permissions: %w",err)}
 	if _,err=temp.Write(candidate);err!=nil{temp.Close();return result,fmt.Errorf("write candidate config: %w",err)}
 	if err=temp.Sync();err!=nil{temp.Close();return result,fmt.Errorf("sync candidate config: %w",err)}
 	if err=temp.Close();err!=nil{return result,fmt.Errorf("close candidate config: %w",err)}
