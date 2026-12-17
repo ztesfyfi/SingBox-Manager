@@ -1,14 +1,15 @@
 package httpapi
 
 import (
+	"database/sql"
 	"net/http"
 	"strings"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 )
 
 type nodeAPI struct { repo *node.Repository }
-
 type inboundRequest struct {
 	ID string `json:"id"`
 	Name string `json:"name"`
@@ -33,6 +34,12 @@ type entryRequest struct {
 	Enabled bool `json:"enabled"`
 	SortOrder int `json:"sort_order"`
 }
+type realityCredentialRequest struct {
+	HandshakeServer string `json:"handshake_server"`
+	HandshakePort uint16 `json:"handshake_port"`
+	Reset bool `json:"reset"`
+}
+type resetCredentialRequest struct { Reset bool `json:"reset"` }
 
 func (a *nodeAPI) listInbounds(w http.ResponseWriter,r *http.Request){v,e:=a.repo.ListInbounds(r.Context());if e!=nil{writeJSON(w,500,map[string]string{"error":"database error"});return};writeJSON(w,200,map[string]any{"items":v})}
 func (a *nodeAPI) saveInbound(w http.ResponseWriter,r *http.Request){
@@ -55,4 +62,41 @@ func (a *nodeAPI) saveEntry(w http.ResponseWriter,r *http.Request){
 func (a *nodeAPI) deleteEntry(w http.ResponseWriter,r *http.Request){
 	id:=strings.TrimSpace(r.PathValue("id"));if id==""{writeJSON(w,400,map[string]string{"error":"id required"});return}
 	if e:=a.repo.DeleteEntry(r.Context(),id);e!=nil{writeJSON(w,404,map[string]string{"error":"entry not found"});return};writeJSON(w,200,map[string]bool{"deleted":true})
+}
+
+// Explicit create/reset returns the private key once. It is never exposed by list or metadata endpoints.
+func (a *nodeAPI) generateRealityCredentials(w http.ResponseWriter,r *http.Request){
+	id:=strings.TrimSpace(r.PathValue("id"));if id==""{writeJSON(w,400,map[string]string{"error":"inbound id required"});return}
+	in,err:=a.repo.GetInbound(r.Context(),id);if err!=nil{writeJSON(w,404,map[string]string{"error":"inbound not found"});return}
+	if in.Protocol!="vless"||in.Transport!="tcp"||in.Security!="reality"{writeJSON(w,409,map[string]string{"error":"only VLESS TCP REALITY inbounds support these credentials"});return}
+	var q realityCredentialRequest;if !decodeJSON(w,r,&q){return}
+	handshake:=strings.TrimSpace(q.HandshakeServer)
+	if handshake==""||strings.ContainsAny(handshake," /\\\t\r\n")||q.HandshakePort==0{writeJSON(w,400,map[string]string{"error":"valid handshake_server and handshake_port are required"});return}
+	var old map[string]any
+	err=a.repo.GetInboundSecret(r.Context(),id,&old)
+	if err==nil&&!q.Reset{writeJSON(w,409,map[string]string{"error":"credentials already exist; set reset=true to rotate"});return}
+	if err!=nil&&err!=sql.ErrNoRows{writeJSON(w,500,map[string]string{"error":"unable to read stored credentials"});return}
+	creds,err:=singbox.GenerateRealityServerCredentials();if err!=nil{writeJSON(w,500,map[string]string{"error":"unable to generate REALITY keypair"});return}
+	payload:=map[string]any{"private_key":creds.PrivateKey,"public_key":creds.PublicKey,"short_id":creds.ShortID,"handshake_server":handshake,"handshake_port":q.HandshakePort}
+	if err=a.repo.SaveInboundSecret(r.Context(),id,payload);err!=nil{writeJSON(w,500,map[string]string{"error":"unable to securely store REALITY credentials"});return}
+	writeJSON(w,201,map[string]any{"inbound_id":id,"private_key":creds.PrivateKey,"public_key":creds.PublicKey,"short_id":creds.ShortID,"handshake_server":handshake,"handshake_port":q.HandshakePort,"private_key_display":"shown_once"})
+}
+func (a *nodeAPI) realityInfo(w http.ResponseWriter,r *http.Request){
+	id:=strings.TrimSpace(r.PathValue("id"))
+	var secret struct{PublicKey string `json:"public_key"`;ShortID string `json:"short_id"`;HandshakeServer string `json:"handshake_server"`;HandshakePort uint16 `json:"handshake_port"`}
+	if err:=a.repo.GetInboundSecret(r.Context(),id,&secret);err!=nil{if err==sql.ErrNoRows{writeJSON(w,404,map[string]string{"error":"REALITY credentials not found"});return};writeJSON(w,500,map[string]string{"error":"unable to read REALITY metadata"});return}
+	writeJSON(w,200,map[string]any{"inbound_id":id,"public_key":secret.PublicKey,"short_id":secret.ShortID,"handshake_server":secret.HandshakeServer,"handshake_port":secret.HandshakePort})
+}
+func (a *nodeAPI) generateEntryUUID(w http.ResponseWriter,r *http.Request){
+	id:=strings.TrimSpace(r.PathValue("id"));entries,err:=a.repo.ListEntries(r.Context());if err!=nil{writeJSON(w,500,map[string]string{"error":"database error"});return}
+	var entry *node.ClientEntry;for i:=range entries{if entries[i].ID==id{entry=&entries[i];break}}
+	if entry==nil{writeJSON(w,404,map[string]string{"error":"client entry not found"});return}
+	if entry.Protocol!="vless"||entry.Security!="reality"{writeJSON(w,409,map[string]string{"error":"UUID generation currently supports VLESS REALITY entries"});return}
+	var q resetCredentialRequest;if !decodeJSON(w,r,&q){return}
+	var old map[string]string;err=a.repo.GetEntrySecret(r.Context(),id,&old)
+	if err==nil&&!q.Reset{writeJSON(w,409,map[string]string{"error":"entry UUID already exists; set reset=true to rotate"});return}
+	if err!=nil&&err!=sql.ErrNoRows{writeJSON(w,500,map[string]string{"error":"unable to read stored UUID"});return}
+	uuid,err:=singbox.GenerateVLESSUUID();if err!=nil{writeJSON(w,500,map[string]string{"error":"unable to generate UUID"});return}
+	if err=a.repo.SaveEntrySecret(r.Context(),id,map[string]string{"uuid":uuid});err!=nil{writeJSON(w,500,map[string]string{"error":"unable to securely store UUID"});return}
+	writeJSON(w,201,map[string]any{"entry_id":id,"uuid":uuid,"display":"shown_once"})
 }
