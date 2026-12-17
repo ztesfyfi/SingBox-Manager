@@ -109,6 +109,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expires := time.Now().UTC().Add(sessionLifetime)
+	_, _ = a.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE datetime(expires_at)<=CURRENT_TIMESTAMP")
 	if _, err := a.db.ExecContext(r.Context(), "INSERT INTO sessions(token_hash,admin_id,expires_at) VALUES(?,?,?)", tokenHash, id, expires); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"无法保存会话"})
 		return
@@ -149,7 +150,7 @@ func (a *authAPI) sessionUsername(r *http.Request) (string, bool) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" { return "", false }
 	var username string
-	err = a.db.QueryRowContext(r.Context(), `SELECT admins.username FROM sessions JOIN admins ON admins.id=sessions.admin_id WHERE sessions.token_hash=? AND sessions.expires_at>CURRENT_TIMESTAMP`, hashToken(c.Value)).Scan(&username)
+	err = a.db.QueryRowContext(r.Context(), `SELECT admins.username FROM sessions JOIN admins ON admins.id=sessions.admin_id WHERE sessions.token_hash=? AND datetime(sessions.expires_at)>CURRENT_TIMESTAMP`, hashToken(c.Value)).Scan(&username)
 	return username, err == nil
 }
 
