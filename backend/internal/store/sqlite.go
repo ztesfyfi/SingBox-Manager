@@ -10,24 +10,101 @@ import (
 )
 
 func Open(path string) (*sql.DB, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil { return nil, fmt.Errorf("create data directory: %w", err) }
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, fmt.Errorf("create data directory: %w", err)
+	}
 	db, err := sql.Open("sqlite", path)
-	if err != nil { return nil, fmt.Errorf("open sqlite: %w", err) }
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;"); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("configure sqlite: %w", err)
 	}
-	schema := "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);" +
-		"CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);" +
-		"CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL DEFAULT 'system', action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);" +
-		"CREATE TABLE IF NOT EXISTS admins (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);" +
-		"CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);" +
-		"CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);"
-	if _, err := db.Exec(schema); err != nil { db.Close(); return nil, fmt.Errorf("apply schema: %w", err) }
+	schema := []string{
+		`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL DEFAULT 'system', action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE IF NOT EXISTS admins (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at)`,
+	}
+	for _, statement := range schema {
+		if _, err := db.Exec(statement); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("apply base schema: %w", err)
+		}
+	}
 	if _, err := db.Exec("INSERT OR IGNORE INTO schema_migrations(version) VALUES (1)"); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("record migration: %w", err)
+		return nil, fmt.Errorf("record migration 1: %w", err)
+	}
+	if err := migrateInboundEntryV2(db); err != nil {
+		db.Close()
+		return nil, err
 	}
 	return db, nil
+}
+
+func migrateInboundEntryV2(db *sql.DB) error {
+	var applied int
+	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations WHERE version = 2").Scan(&applied); err != nil {
+		return fmt.Errorf("check migration 2: %w", err)
+	}
+	if applied != 0 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin migration 2: %w", err)
+	}
+	statements := []string{
+		`CREATE TABLE inbounds (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			protocol TEXT NOT NULL,
+			transport TEXT NOT NULL,
+			security TEXT NOT NULL,
+			listen_address TEXT NOT NULL,
+			listen_port INTEGER NOT NULL CHECK(listen_port BETWEEN 1 AND 65535),
+			config_json TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+			config_version INTEGER NOT NULL DEFAULT 1,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX idx_inbounds_listener ON inbounds(listen_address, listen_port)`,
+		`CREATE TABLE client_entries (
+			id TEXT PRIMARY KEY,
+			inbound_id TEXT NOT NULL REFERENCES inbounds(id) ON DELETE RESTRICT,
+			name TEXT NOT NULL,
+			endpoint_host TEXT NOT NULL,
+			endpoint_port INTEGER NOT NULL CHECK(endpoint_port BETWEEN 1 AND 65535),
+			protocol TEXT NOT NULL,
+			transport TEXT NOT NULL,
+			security TEXT NOT NULL,
+			client_config_json TEXT NOT NULL DEFAULT '{}',
+			template_id TEXT NOT NULL,
+			fingerprint TEXT NOT NULL UNIQUE,
+			category_tags TEXT NOT NULL DEFAULT '[]',
+			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX idx_client_entries_inbound ON client_entries(inbound_id)`,
+		`CREATE INDEX idx_client_entries_enabled_order ON client_entries(enabled, sort_order)`,
+		`INSERT INTO schema_migrations(version) VALUES (2)`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(statement); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("apply migration 2: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration 2: %w", err)
+	}
+	return nil
 }
