@@ -60,3 +60,12 @@ func TestApplyRejectsSymlinkTarget(t *testing.T){
 	tx:=&Transaction{Validator:validatorFunc(func(context.Context,[]byte)error{return nil}),Activator:activatorFunc(func(context.Context)error{return nil}),Health:healthFunc(func(context.Context)error{return nil})}
 	if _,err:=tx.Apply(context.Background(),link,[]byte("new"),digest([]byte("old")));err==nil{t.Fatal("expected symlink target rejection")}
 }
+
+func TestApplyPreservesManagedConfigGroupReadableMode(t *testing.T) {
+	path, old, tx := fixture(t)
+	if err := os.Chmod(path, 0640); err != nil { t.Fatal(err) }
+	if _, err := tx.Apply(context.Background(), path, []byte("new config"), digest(old)); err != nil { t.Fatal(err) }
+	info, err := os.Stat(path)
+	if err != nil { t.Fatal(err) }
+	if got := info.Mode().Perm(); got != 0640 { t.Fatalf("candidate permissions = %o, want 640", got) }
+}
