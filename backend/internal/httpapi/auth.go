@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"regexp"
@@ -22,8 +23,8 @@ const sessionLifetime = 12 * time.Hour
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{3,32}$`)
 
 type authAPI struct {
-	db *sql.DB
-	mu sync.Mutex
+	db       *sql.DB
+	mu       sync.Mutex
 	failures map[string]loginFailure
 }
 
@@ -39,7 +40,7 @@ func newAuthAPI(db *sql.DB) *authAPI {
 func (a *authAPI) status(w http.ResponseWriter, r *http.Request) {
 	var count int
 	if err := a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM admins").Scan(&count); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"database error"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"initialized": count > 0})
@@ -48,75 +49,103 @@ func (a *authAPI) status(w http.ResponseWriter, r *http.Request) {
 func (a *authAPI) setup(w http.ResponseWriter, r *http.Request) {
 	var count int
 	if err := a.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM admins").Scan(&count); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"database error"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
 		return
 	}
 	if count > 0 {
-		writeJSON(w, http.StatusConflict, map[string]string{"error":"管理员已初始化"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "管理员已初始化"})
 		return
 	}
-	var req struct { Username string `json:"username"`; Password string `json:"password"` }
-	if !decodeJSON(w, r, &req) { return }
+
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
 	req.Username = strings.TrimSpace(req.Username)
 	if !usernamePattern.MatchString(req.Username) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"用户名需为 3-32 位字母、数字、下划线或连字符"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "用户名需为 3-32 位字母、数字、下划线或连字符"})
 		return
 	}
 	if len(req.Password) < 12 || len(req.Password) > 72 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"密码长度必须为 12-72 字节"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "密码长度必须为 12-72 字节"})
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"无法创建密码摘要"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法创建密码摘要"})
 		return
 	}
-	result, err := a.db.ExecContext(r.Context(), "INSERT INTO admins(username,password_hash) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM admins)", req.Username, string(hash))
+
+	// The conditional INSERT makes first-admin creation atomic across concurrent requests.
+	result, err := a.db.ExecContext(r.Context(),
+		"INSERT INTO admins(username,password_hash) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM admins)",
+		req.Username, string(hash))
 	if err != nil {
-		writeJSON(w, http.StatusConflict, map[string]string{"error":"管理员初始化失败，可能已完成初始化"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "管理员初始化失败，可能已完成初始化"})
 		return
 	}
-	n, _ := result.RowsAffected()
-	if n != 1 {
-		writeJSON(w, http.StatusConflict, map[string]string{"error":"管理员已初始化"})
+	n, err := result.RowsAffected()
+	if err != nil || n != 1 {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "管理员已初始化"})
 		return
 	}
 	_ = a.audit(r, req.Username, "admin.initialize")
-	writeJSON(w, http.StatusCreated, map[string]bool{"initialized":true})
+	writeJSON(w, http.StatusCreated, map[string]bool{"initialized": true})
 }
 
 func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if a.locked(ip) {
 		w.Header().Set("Retry-After", "900")
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error":"登录尝试过多，请 15 分钟后再试"})
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "登录尝试过多，请 15 分钟后再试"})
 		return
 	}
-	var req struct { Username string `json:"username"`; Password string `json:"password"` }
-	if !decodeJSON(w, r, &req) { return }
+
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
 	var id int64
 	var hash string
-	err := a.db.QueryRowContext(r.Context(), "SELECT id,password_hash FROM admins WHERE username=?", strings.TrimSpace(req.Username)).Scan(&id, &hash)
+	err := a.db.QueryRowContext(r.Context(),
+		"SELECT id,password_hash FROM admins WHERE username=?", strings.TrimSpace(req.Username)).
+		Scan(&id, &hash)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil {
 		a.recordFailure(ip)
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error":"用户名或密码错误"})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
 		return
 	}
 	a.clearFailures(ip)
+
 	raw, tokenHash, err := newToken()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"无法创建会话"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法创建会话"})
 		return
 	}
 	expires := time.Now().UTC().Add(sessionLifetime)
-	_, _ = a.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE datetime(expires_at)<=CURRENT_TIMESTAMP")
-	if _, err := a.db.ExecContext(r.Context(), "INSERT INTO sessions(token_hash,admin_id,expires_at) VALUES(?,?,?)", tokenHash, id, expires); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"无法保存会话"})
+	_, _ = a.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE julianday(expires_at)<=julianday('now')")
+	// Store an explicit RFC3339 value. SQLite's julianday() parses this consistently,
+	// unlike relying on driver-specific time.Time serialization.
+	expiresValue := expires.Format(time.RFC3339Nano)
+	if _, err := a.db.ExecContext(r.Context(),
+		"INSERT INTO sessions(token_hash,admin_id,expires_at) VALUES(?,?,?)",
+		tokenHash, id, expiresValue); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法保存会话"})
 		return
 	}
 	setSessionCookie(w, r, raw, expires)
 	_ = a.audit(r, req.Username, "auth.login")
-	writeJSON(w, http.StatusOK, map[string]any{"authenticated":true,"username":req.Username,"expires_at":expires})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"authenticated": true,
+		"username":      req.Username,
+		"expires_at":    expires,
+	})
 }
 
 func (a *authAPI) logout(w http.ResponseWriter, r *http.Request) {
@@ -124,22 +153,22 @@ func (a *authAPI) logout(w http.ResponseWriter, r *http.Request) {
 		_, _ = a.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE token_hash=?", hashToken(c.Value))
 	}
 	clearSessionCookie(w, r)
-	writeJSON(w, http.StatusOK, map[string]bool{"authenticated":false})
+	writeJSON(w, http.StatusOK, map[string]bool{"authenticated": false})
 }
 
 func (a *authAPI) me(w http.ResponseWriter, r *http.Request) {
 	username, ok := a.sessionUsername(r)
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error":"未登录或会话已过期"})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录或会话已过期"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"authenticated":true,"username":username})
+	writeJSON(w, http.StatusOK, map[string]any{"authenticated": true, "username": username})
 }
 
 func (a *authAPI) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := a.sessionUsername(r); !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error":"未登录或会话已过期"})
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录或会话已过期"})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -148,9 +177,16 @@ func (a *authAPI) requireSession(next http.Handler) http.Handler {
 
 func (a *authAPI) sessionUsername(r *http.Request) (string, bool) {
 	c, err := r.Cookie(sessionCookie)
-	if err != nil || c.Value == "" { return "", false }
+	if err != nil || c.Value == "" {
+		return "", false
+	}
 	var username string
-	err = a.db.QueryRowContext(r.Context(), `SELECT admins.username FROM sessions JOIN admins ON admins.id=sessions.admin_id WHERE sessions.token_hash=? AND datetime(sessions.expires_at)>CURRENT_TIMESTAMP`, hashToken(c.Value)).Scan(&username)
+	err = a.db.QueryRowContext(r.Context(), `
+		SELECT admins.username
+		FROM sessions
+		JOIN admins ON admins.id=sessions.admin_id
+		WHERE sessions.token_hash=? AND julianday(sessions.expires_at)>julianday('now')`,
+		hashToken(c.Value)).Scan(&username)
 	return username, err == nil
 }
 
@@ -158,7 +194,10 @@ func (a *authAPI) locked(ip string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f := a.failures[ip]
-	if time.Now().After(f.until) { delete(a.failures, ip); return false }
+	if time.Now().After(f.until) {
+		delete(a.failures, ip)
+		return false
+	}
 	return f.count >= 5
 }
 
@@ -168,12 +207,18 @@ func (a *authAPI) recordFailure(ip string) {
 	if len(a.failures) >= 4096 {
 		now := time.Now()
 		for key, item := range a.failures {
-			if now.After(item.until) { delete(a.failures, key) }
+			if now.After(item.until) {
+				delete(a.failures, key)
+			}
 		}
-		if len(a.failures) >= 4096 { return }
+		if len(a.failures) >= 4096 {
+			return
+		}
 	}
 	f := a.failures[ip]
-	if f.count == 0 || time.Now().After(f.until) { f = loginFailure{until:time.Now().Add(15*time.Minute)} }
+	if f.count == 0 || time.Now().After(f.until) {
+		f = loginFailure{until: time.Now().Add(15 * time.Minute)}
+	}
 	f.count++
 	a.failures[ip] = f
 }
@@ -195,7 +240,12 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"请求数据格式无效"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求数据格式无效"})
+		return false
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求数据包含多余内容"})
 		return false
 	}
 	return true
@@ -203,7 +253,9 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 
 func newToken() (string, string, error) {
 	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil { return "", "", err }
+	if _, err := rand.Read(b); err != nil {
+		return "", "", err
+	}
 	raw := hex.EncodeToString(b)
 	return raw, hashToken(raw), nil
 }
@@ -214,11 +266,18 @@ func hashToken(raw string) string {
 }
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
-	http.SetCookie(w, &http.Cookie{Name:sessionCookie, Value:token, Path:"/", HttpOnly:true, Secure:isSecure(r), SameSite:http.SameSiteLaxMode, Expires:expires, MaxAge:int(time.Until(expires).Seconds())})
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
+		Secure: isSecure(r), SameSite: http.SameSiteLaxMode,
+		Expires: expires, MaxAge: int(time.Until(expires).Seconds()),
+	})
 }
 
 func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name:sessionCookie, Value:"", Path:"/", HttpOnly:true, Secure:isSecure(r), SameSite:http.SameSiteLaxMode, MaxAge:-1})
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: "", Path: "/", HttpOnly: true,
+		Secure: isSecure(r), SameSite: http.SameSiteLaxMode, MaxAge: -1,
+	})
 }
 
 func isSecure(r *http.Request) bool {
@@ -227,7 +286,8 @@ func isSecure(r *http.Request) bool {
 
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil { return host }
+	if err == nil {
+		return host
+	}
 	return r.RemoteAddr
 }
-
