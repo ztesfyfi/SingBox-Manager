@@ -112,14 +112,21 @@ func (a *nodeAPI) previewManagedConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sum := sha256.Sum256(config)
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"valid": true,
 		"config_sha256": hex.EncodeToString(sum[:]),
 		"config_bytes": len(config),
 		"inbound_count": len(activeInbounds),
 		"client_count": activeEntries,
+		"apply_ready": false,
 		"output": output,
-	})
+	}
+	if active, readErr := os.ReadFile(a.configPath); readErr == nil {
+		sumActive := sha256.Sum256(active)
+		response["active_config_sha256"] = hex.EncodeToString(sumActive[:])
+		response["apply_ready"] = true
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
  
