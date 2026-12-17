@@ -6,6 +6,10 @@ import (
 	"encoding/hex"
 	"database/sql"
 	"net/http"
+	"os"
+	"path/filepath"
+
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/configapply"
 	"strings"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
@@ -13,7 +17,7 @@ import (
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 )
 
-type nodeAPI struct { repo *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error) }
+type nodeAPI struct { repo *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error); configPath string }
 type inboundRequest struct { ID string `json:"id"`; Name string `json:"name"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; ListenAddress string `json:"listen_address"`; ListenPort uint16 `json:"listen_port"`; IPv6Only bool `json:"ipv6_only"`; Enabled bool `json:"enabled"` }
 type entryRequest struct { ID string `json:"id"`; InboundID string `json:"inbound_id"`; Name string `json:"name"`; EndpointHost string `json:"endpoint_host"`; EndpointPort uint16 `json:"endpoint_port"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; TemplateID string `json:"template_id"`; Fingerprint string `json:"fingerprint"`; Enabled bool `json:"enabled"`; SortOrder int `json:"sort_order"` }
 type realityCredentialRequest struct { HandshakeServer string `json:"handshake_server"`; HandshakePort uint16 `json:"handshake_port"`; Reset bool `json:"reset"` }
@@ -116,4 +120,39 @@ func (a *nodeAPI) previewManagedConfig(w http.ResponseWriter, r *http.Request) {
 		"client_count": activeEntries,
 		"output": output,
 	})
+}
+
+ 
+type applyManagedConfigRequest struct {
+	ExpectedSHA256 string `json:"expected_sha256"`
+}
+
+// applyManagedConfig is an explicit, authenticated action. It can only replace
+// the dedicated manager config and restart singbox-manager-core.service.
+func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(a.configPath) == "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"managed sing-box config path is not configured"})
+		return
+	}
+	var q applyManagedConfigRequest
+	if !decodeJSON(w, r, &q) { return }
+	if len(q.ExpectedSHA256) != 64 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"expected_sha256 must be the 64-character active config SHA-256 from preview"})
+		return
+	}
+	candidate, err := singbox.BuildManagedConfig(r.Context(), a.repo)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"applied":false,"error":err.Error()})
+		return
+	}
+	runtime := configapply.NewSystemdRuntime(a.configPath)
+	transaction := &configapply.Transaction{Validator:runtime,Activator:runtime,Health:runtime}
+	result, err := transaction.Apply(r.Context(), filepath.Clean(a.configPath), candidate, q.ExpectedSHA256)
+	if err != nil {
+		status := http.StatusConflict
+		if result.RolledBack { status = http.StatusServiceUnavailable }
+		writeJSON(w, status, map[string]any{"applied":false,"rolled_back":result.RolledBack,"error":err.Error(),"backup_path":result.BackupPath})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"applied":true,"result":result})
 }
