@@ -10,3 +10,6 @@
 
 .action-row{display:flex;align-items:center;gap:14px;margin-top:18px}.action-note{font-size:12px;color:#929bad;overflow-wrap:anywhere}
 @media(max-width:560px){.action-row{align-items:flex-start;flex-direction:column}}
+
+.issued-link{display:flex;align-items:end;gap:12px;margin-top:12px}.issued-link>div{flex:1;min-width:0}.issued-link strong{display:block;margin-bottom:6px;font-size:12px}
+@media(max-width:560px){.issued-link{align-items:stretch;flex-direction:column}.issued-link .el-button{align-self:flex-start}}
