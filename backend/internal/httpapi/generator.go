@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/generator"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
@@ -70,6 +71,27 @@ func (a *nodeAPI) buildEntryGenerationPlan(ctx context.Context,q generatorPrevie
 			if strings.EqualFold(strings.TrimSpace(tag),"cdn") {
 				return generator.Plan{},fmt.Errorf("candidate %d: CDN candidates are disabled until an explicit verified origin/relay path can be stored and checked",index)
 			}
+		}
+		if inbound.Security=="reality" {
+			var secret struct {
+				PrivateKey string `json:"private_key"`
+				PublicKey string `json:"public_key"`
+				ShortID string `json:"short_id"`
+				HandshakeServer string `json:"handshake_server"`
+				HandshakePort uint16 `json:"handshake_port"`
+			}
+			if err:=a.repo.GetInboundSecret(ctx,inbound.ID,&secret);err!=nil{return generator.Plan{},fmt.Errorf("candidate %d: REALITY credentials are not configured",index)}
+			_,err:=singbox.BuildVLESSRealityInbound(singbox.RealityInboundOptions{
+				Tag:"generator-validation",Listen:inbound.ListenAddress,ListenPort:inbound.ListenPort,
+				HandshakeServer:secret.HandshakeServer,HandshakePort:secret.HandshakePort,
+				Users:[]singbox.VLESSUser{{Name:"validation",UUID:"11111111-1111-4111-8111-111111111111"}},
+				Credentials:singbox.RealityCredentials{PrivateKey:secret.PrivateKey,PublicKey:secret.PublicKey,ShortID:secret.ShortID},
+			})
+			if err!=nil{return generator.Plan{},fmt.Errorf("candidate %d: invalid REALITY server credentials: %w",index,err)}
+		} else {
+			var certificate singbox.TLSCertificate
+			if err:=a.repo.GetInboundSecret(ctx,inbound.ID,&certificate);err!=nil{return generator.Plan{},fmt.Errorf("candidate %d: TLS certificate is not configured",index)}
+			if _,err:=singbox.ValidateTLSCertificate(certificate,time.Now());err!=nil{return generator.Plan{},fmt.Errorf("candidate %d: invalid TLS certificate: %w",index,err)}
 		}
 		entry:=node.ClientEntry{
 			InboundID:inbound.ID,Name:strings.TrimSpace(item.Name),EndpointHost:host,EndpointPort:item.EndpointPort,
