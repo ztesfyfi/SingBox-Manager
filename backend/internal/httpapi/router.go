@@ -53,6 +53,9 @@ func newWithKeyAndScanner(db *sql.DB,key []byte,scanner func(context.Context)([]
 	mux.Handle("DELETE /api/v1/client-entries/{id}",auth.requireSession(http.HandlerFunc(nodeHandlers.deleteEntry)))
 	mux.Handle("POST /api/v1/client-entries/{id}/uuid",auth.requireSession(http.HandlerFunc(nodeHandlers.generateEntryUUID)))
 	mux.Handle("GET /api/v1/client-entries/{id}/sing-box",auth.requireSession(http.HandlerFunc(nodeHandlers.exportSingBoxClient)))
+	mux.Handle("GET /api/v1/entry-generator/settings",auth.requireSession(http.HandlerFunc(nodeHandlers.getGeneratorSettings)))
+	mux.Handle("PUT /api/v1/entry-generator/settings",auth.requireSession(http.HandlerFunc(nodeHandlers.saveGeneratorSettings)))
+	mux.Handle("POST /api/v1/entry-generator/preview",auth.requireSession(http.HandlerFunc(nodeHandlers.previewEntryGeneration)))
 	return securityHeaders(mux)
 }
 func(a *API)health(w http.ResponseWriter,r *http.Request){if err:=a.db.PingContext(r.Context());err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"degraded","database":"unavailable"});return};writeJSON(w,http.StatusOK,map[string]any{"status":"ok","database":"ok","time":time.Now().UTC()})}
