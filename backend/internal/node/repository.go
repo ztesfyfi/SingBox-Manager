@@ -128,4 +128,70 @@ func (r *Repository) getSecret(ctx context.Context,table,idColumn,aad,id string,
 	return nil
 }
 
+
+type EntryLimits struct {
+	Global int
+	Reality int
+	CDN int
+	TLS int
+}
+
+// SaveGeneratedBatch persists a preview-approved batch and its UUID secrets in
+// one SQLite transaction. Quotas are re-counted inside the write transaction.
+func (r *Repository) SaveGeneratedBatch(ctx context.Context, entries []ClientEntry, uuids []string, limits EntryLimits) error {
+	if len(entries)==0 { return nil }
+	if len(entries)!=len(uuids) { return fmt.Errorf("generated entries and UUIDs must have matching lengths") }
+	if err:=r.requireKey();err!=nil{return err}
+	for name,value:=range map[string]int{"global":limits.Global,"reality":limits.Reality,"cdn":limits.CDN,"tls":limits.TLS} {
+		if value<0 { return fmt.Errorf("%s entry limit cannot be negative",name) }
+	}
+	tx,err:=r.DB.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+	rows,err:=tx.QueryContext(ctx,`SELECT fingerprint,security,category_tags FROM client_entries`)
+	if err!=nil{return err}
+	fingerprints:=map[string]bool{}
+	categoryFingerprints:=map[string]map[string]bool{"reality":{},"cdn":{},"tls":{}}
+	for rows.Next(){
+		var fp,security,tagsRaw string
+		if err:=rows.Scan(&fp,&security,&tagsRaw);err!=nil{rows.Close();return err}
+		fingerprints[fp]=true
+		cats:=[]string{}
+		if security=="reality"{cats=append(cats,"reality")}
+		if security=="tls"{cats=append(cats,"tls")}
+		var tags []string
+		if err:=json.Unmarshal([]byte(tagsRaw),&tags);err!=nil{rows.Close();return fmt.Errorf("decode stored entry categories: %w",err)}
+		for _,tag:=range tags{if strings.EqualFold(strings.TrimSpace(tag),"cdn"){cats=append(cats,"cdn")}}
+		for _,cat:=range cats{categoryFingerprints[cat][fp]=true}
+	}
+	if err:=rows.Err();err!=nil{rows.Close();return err};rows.Close()
+	counts:=map[string]int{"reality":len(categoryFingerprints["reality"]),"cdn":len(categoryFingerprints["cdn"]),"tls":len(categoryFingerprints["tls"])}
+	for index,entry:=range entries{
+		if fingerprints[entry.Fingerprint]{return fmt.Errorf("generated entry %q already exists",entry.Fingerprint)}
+		if limits.Global==0||len(fingerprints)>=limits.Global{return fmt.Errorf("global entry limit reached while applying generated batch")}
+		var inbound Inbound;var port,enabled,ipv6 int
+		err=tx.QueryRowContext(ctx,`SELECT id,name,protocol,transport,security,listen_address,listen_port,enabled,config_version,ipv6_only FROM inbounds WHERE id=?`,entry.InboundID).Scan(&inbound.ID,&inbound.Name,&inbound.Protocol,&inbound.Transport,&inbound.Security,&inbound.ListenAddress,&port,&enabled,&inbound.ConfigVersion,&ipv6)
+		if err!=nil{return err};inbound.ListenPort=uint16(port);inbound.Enabled=enabled==1;inbound.IPv6Only=ipv6==1
+		if !inbound.Enabled{return fmt.Errorf("generated entry inbound %q is disabled",entry.InboundID)}
+		if err=entry.ValidateFor(inbound);err!=nil{return err}
+		if !validUUID(uuids[index]){return fmt.Errorf("generated entry %q has an invalid UUID",entry.ID)}
+		cats:=[]string{}
+		if entry.Security=="reality"{cats=append(cats,"reality")}
+		if entry.Security=="tls"{cats=append(cats,"tls")}
+		for _,tag:=range entry.CategoryTags{if strings.EqualFold(strings.TrimSpace(tag),"cdn"){cats=append(cats,"cdn")}}
+		for _,cat:=range cats{
+			limit:=limits.Reality;if cat=="cdn"{limit=limits.CDN};if cat=="tls"{limit=limits.TLS}
+			if limit==0||counts[cat]>=limit{return fmt.Errorf("%s category limit reached while applying generated batch",cat)}
+		}
+		categoryJSON,err:=json.Marshal(entry.CategoryTags);if err!=nil{return err}
+		_,err=tx.ExecContext(ctx,`INSERT INTO client_entries(id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,client_config_json,template_id,fingerprint,enabled,sort_order,category_tags) VALUES(?,?,?,?,?,?,?,?, '{}',?,?,?,?,?)`,
+			entry.ID,entry.InboundID,entry.Name,entry.EndpointHost,entry.EndpointPort,entry.Protocol,entry.Transport,entry.Security,entry.TemplateID,entry.Fingerprint,1,entry.SortOrder,string(categoryJSON))
+		if err!=nil{return err}
+		plain,err:=json.Marshal(map[string]string{"uuid":uuids[index]});if err!=nil{return err}
+		encrypted,err:=secretbox.Encrypt(r.masterKey,plain,[]byte("entry:"+entry.ID));if err!=nil{return err}
+		if _,err=tx.ExecContext(ctx,`INSERT INTO client_entry_secrets(entry_id,encrypted_payload) VALUES(?,?)`,entry.ID,encrypted);err!=nil{return err}
+		fingerprints[entry.Fingerprint]=true
+		for _,cat:=range cats{if !categoryFingerprints[cat][entry.Fingerprint]{categoryFingerprints[cat][entry.Fingerprint]=true;counts[cat]++}}
+	}
+	return tx.Commit()
+}
+
 func boolInt(v bool) int { if v{return 1};return 0 }
