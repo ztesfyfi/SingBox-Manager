@@ -53,6 +53,14 @@ func TestRemoteV2RaySubscriptionCreateRotateAndRevoke(t *testing.T) {
 	if oldFeed.Code!=http.StatusNotFound{t.Fatalf("old token remained valid after rotation: %d",oldFeed.Code)}
 	newFeed:=perform(handler,http.MethodGet,"/sub/"+rotatedResponse.Token,"",nil)
 	if newFeed.Code!=http.StatusOK{t.Fatalf("rotated token failed: %d %s",newFeed.Code,newFeed.Body.String())}
+	clashCreated:=perform(handler,http.MethodPost,"/api/v1/subscriptions",`{"name":"Mihomo phones","format":"clash-yaml"}`,cookie)
+	if clashCreated.Code!=http.StatusCreated{t.Fatalf("create Mihomo subscription=%d %s",clashCreated.Code,clashCreated.Body.String())}
+	var clashResponse struct{Token string `json:"token"`;URLPath string `json:"url_path"`}
+	if err:=json.Unmarshal(clashCreated.Body.Bytes(),&clashResponse);err!=nil{t.Fatal(err)}
+	clashFeed:=perform(handler,http.MethodGet,clashResponse.URLPath,"",nil)
+	if clashFeed.Code!=http.StatusOK{t.Fatalf("Mihomo feed=%d %s",clashFeed.Code,clashFeed.Body.String())}
+	if !strings.Contains(clashFeed.Header().Get("Content-Type"),"application/yaml")||!containsAll(clashFeed.Body.String(),"proxies:","type: vless","dns:","GEOSITE,private,DIRECT"){t.Fatalf("unexpected Mihomo YAML feed: %s",clashFeed.Body.String())}
+
 	revoked:=perform(handler,http.MethodPost,"/api/v1/subscriptions/"+mustSubscriptionID(t,created.Body.Bytes())+"/revoke",`{}`,cookie)
 	if revoked.Code!=http.StatusOK{t.Fatalf("revoke=%d %s",revoked.Code,revoked.Body.String())}
 	revokedFeed:=perform(handler,http.MethodGet,"/sub/"+rotatedResponse.Token,"",nil)
