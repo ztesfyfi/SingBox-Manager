@@ -72,7 +72,8 @@ func (a *nodeAPI) previewEntryGeneration(w http.ResponseWriter,r *http.Request) 
 			TemplateID:templateID,Enabled:true,CategoryTags:item.CategoryTags,
 		}
 		if entry.Name=="" { entry.Name=host }
-		entry.Fingerprint="preview"
+		entry.Fingerprint=generator.Fingerprint(entry)
+		entry.ID="auto-"+entry.Fingerprint[:20]
 		if err:=entry.ValidateFor(inbound);err!=nil { writeJSON(w,http.StatusBadRequest,map[string]any{"candidate_index":index,"error":err.Error()});return }
 		candidates=append(candidates,generator.Candidate{Entry:entry,Priority:item.Priority})
 	}
