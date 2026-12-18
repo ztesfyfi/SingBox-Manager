@@ -36,6 +36,11 @@ func TestBuildYAMLUsesTemplateAndValidatedRealityNode(t *testing.T) {
 	if err:=repo.SaveEntrySecret(ctx,entry.ID,map[string]string{"uuid":uuid});err!=nil{t.Fatal(err)}
 	output,err:=BuildYAML(ctx,repo,singbox.New());if err!=nil{t.Fatal(err)}
 	if err:=ValidateYAML(output);err!=nil{t.Fatal(err)}
+	if binary,err:=exec.LookPath("mihomo");err==nil {
+		configPath:=filepath.Join(t.TempDir(),"config.yaml")
+		if err:=os.WriteFile(configPath,output,0600);err!=nil{t.Fatal(err)}
+		if checked,err:=exec.Command(binary,"-t","-f",configPath).CombinedOutput();err!=nil{t.Fatalf("pinned Mihomo rejected generated YAML: %v: %s",err,checked)}
+	}
 	var root map[string]any
 	if err:=yaml.Unmarshal(output,&root);err!=nil{t.Fatal(err)}
 	if !strings.Contains(string(output),"public-key")||!strings.Contains(string(output),"short-id"){t.Fatalf("REALITY parameters missing: %s",output)}
