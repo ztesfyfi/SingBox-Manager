@@ -70,7 +70,7 @@ func(a *nodeAPI)realityInfo(w http.ResponseWriter,r *http.Request){
 func(a *nodeAPI)generateEntryUUID(w http.ResponseWriter,r *http.Request){
 	id:=strings.TrimSpace(r.PathValue("id"));entries,err:=a.repo.ListEntries(r.Context());if err!=nil{writeJSON(w,500,map[string]string{"error":"database error"});return};var entry *node.ClientEntry
 	for i:=range entries{if entries[i].ID==id{entry=&entries[i];break}}
-	if entry==nil{writeJSON(w,404,map[string]string{"error":"client entry not found"});return};if entry.Protocol!="vless"||entry.Security!="reality"{writeJSON(w,409,map[string]string{"error":"UUID generation currently supports VLESS REALITY entries"});return}
+	if entry==nil{writeJSON(w,404,map[string]string{"error":"client entry not found"});return};if entry.Protocol!="vless"||(entry.Security!="reality"&&entry.Security!="tls"){writeJSON(w,409,map[string]string{"error":"UUID generation currently supports VLESS REALITY and TLS entries"});return}
 	var q resetCredentialRequest;if !decodeJSON(w,r,&q){return};var old map[string]string;err=a.repo.GetEntrySecret(r.Context(),id,&old)
 	if err==nil&&!q.Reset{writeJSON(w,409,map[string]string{"error":"entry UUID already exists; set reset=true to rotate"});return};if err!=nil&&err!=sql.ErrNoRows{writeJSON(w,500,map[string]string{"error":"unable to read stored UUID"});return}
 	uuid,err:=singbox.GenerateVLESSUUID();if err!=nil{writeJSON(w,500,map[string]string{"error":"unable to generate UUID"});return};if err=a.repo.SaveEntrySecret(r.Context(),id,map[string]string{"uuid":uuid});err!=nil{writeJSON(w,500,map[string]string{"error":"unable to securely store UUID"});return}
