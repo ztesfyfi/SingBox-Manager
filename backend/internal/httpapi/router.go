@@ -25,6 +25,7 @@ func newWithKeyAndScanner(db *sql.DB,key []byte,scanner func(context.Context)([]
 	coreRuntime:=configapply.NewSystemdRuntime(configPath)
 	applyTransaction:=&configapply.Transaction{Validator:coreRuntime,Activator:coreRuntime,Health:coreRuntime}
 	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:scanner,configPath:configPath,applyTransaction:applyTransaction}
+	subscriptionHandlers:=newSubscriptionAPI(db,repo,a.singbox)
 	auth:=newAuthAPI(db);mux:=http.NewServeMux()
 	mux.HandleFunc("GET /api/health",a.health)
 	mux.HandleFunc("GET /api/auth/status",auth.status)
@@ -57,6 +58,11 @@ func newWithKeyAndScanner(db *sql.DB,key []byte,scanner func(context.Context)([]
 	mux.Handle("PUT /api/v1/entry-generator/settings",auth.requireSession(http.HandlerFunc(nodeHandlers.saveGeneratorSettings)))
 	mux.Handle("POST /api/v1/entry-generator/preview",auth.requireSession(http.HandlerFunc(nodeHandlers.previewEntryGeneration)))
 	mux.Handle("POST /api/v1/entry-generator/apply",auth.requireSession(http.HandlerFunc(nodeHandlers.applyEntryGeneration)))
+	mux.Handle("GET /api/v1/subscriptions",auth.requireSession(http.HandlerFunc(subscriptionHandlers.list)))
+	mux.Handle("POST /api/v1/subscriptions",auth.requireSession(http.HandlerFunc(subscriptionHandlers.create)))
+	mux.Handle("POST /api/v1/subscriptions/{id}/rotate",auth.requireSession(http.HandlerFunc(subscriptionHandlers.rotate)))
+	mux.Handle("POST /api/v1/subscriptions/{id}/revoke",auth.requireSession(http.HandlerFunc(subscriptionHandlers.revoke)))
+	mux.HandleFunc("GET /sub/{token}",subscriptionHandlers.serve)
 	return securityHeaders(mux)
 }
 func(a *API)health(w http.ResponseWriter,r *http.Request){if err:=a.db.PingContext(r.Context());err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"degraded","database":"unavailable"});return};writeJSON(w,http.StatusOK,map[string]any{"status":"ok","database":"ok","time":time.Now().UTC()})}
