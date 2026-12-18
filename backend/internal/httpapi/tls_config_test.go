@@ -48,6 +48,8 @@ func TestVLESSTLSCertificateAPIAndClientExport(t *testing.T) {
 	if uuid.Code!=http.StatusCreated{t.Fatalf("uuid=%d %s",uuid.Code,uuid.Body.String())}
 	export:=perform(handler,http.MethodGet,"/api/v1/client-entries/tls-entry/sing-box","",cookie)
 	if export.Code!=http.StatusOK{t.Fatalf("export=%d %s",export.Code,export.Body.String())}
-	if !containsAll(export.Body.String(),`"server_name":"edge.example.com"`,`"utls"`,`"chrome"`){t.Fatalf("TLS client export incomplete: %s",export.Body.String())}
-	if strings.Contains(export.Body.String(),"private_key")||strings.Contains(export.Body.String(),key){t.Fatalf("client export leaked server private key: %s",export.Body.String())}
+	var exported struct { Config string `json:"config"` }
+	if err:=json.Unmarshal(export.Body.Bytes(),&exported);err!=nil{t.Fatal(err)}
+	if !containsAll(exported.Config,`"server_name": "edge.example.com"`,`"utls"`,`"chrome"`){t.Fatalf("TLS client export incomplete: %s",exported.Config)}
+	if strings.Contains(exported.Config,"private_key")||strings.Contains(exported.Config,key){t.Fatalf("client export leaked server private key: %s",exported.Config)}
 }
