@@ -7,34 +7,33 @@ import (
 )
 
 type Inbound struct {
-	ID             string
-	Name           string
-	Protocol       string
-	Transport      string
-	Security       string
-	ListenAddress  string
-	ListenPort     uint16
-	IPv6Only       bool
-	Enabled        bool
-	ConfigVersion  int64
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Protocol string `json:"protocol"`
+	Transport string `json:"transport"`
+	Security string `json:"security"`
+	ListenAddress string `json:"listen_address"`
+	ListenPort uint16 `json:"listen_port"`
+	IPv6Only bool `json:"ipv6_only"`
+	Enabled bool `json:"enabled"`
+	ConfigVersion int64 `json:"config_version"`
 }
 
 type ClientEntry struct {
-	ID             string
-	InboundID      string
-	Name           string
-	EndpointHost   string
-	EndpointPort   uint16
-	Protocol       string
-	Transport      string
-	Security       string
-	TemplateID     string
-	Fingerprint    string
-	Enabled        bool
-	SortOrder      int
-	CategoryTags   []string
+	ID string `json:"id"`
+	InboundID string `json:"inbound_id"`
+	Name string `json:"name"`
+	EndpointHost string `json:"endpoint_host"`
+	EndpointPort uint16 `json:"endpoint_port"`
+	Protocol string `json:"protocol"`
+	Transport string `json:"transport"`
+	Security string `json:"security"`
+	TemplateID string `json:"template_id"`
+	Fingerprint string `json:"fingerprint"`
+	Enabled bool `json:"enabled"`
+	SortOrder int `json:"sort_order"`
+	CategoryTags []string `json:"category_tags"`
 }
-
 func (i Inbound) Validate() error {
 	if strings.TrimSpace(i.ID) == "" || strings.TrimSpace(i.Name) == "" {
 		return fmt.Errorf("inbound id and name are required")
