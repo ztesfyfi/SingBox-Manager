@@ -1,12 +1,17 @@
 package singbox
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"path/filepath"
+
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/store"
 	"testing"
 	"time"
 )
@@ -59,3 +64,21 @@ func TestBuildVLESSTLSRejectsMismatchedOrExpiredCertificate(t *testing.T) {
 	if _,err:=ValidateTLSCertificate(cert,time.Now().Add(48*time.Hour));err==nil { t.Fatal("expected expired certificate rejection") }
 }
 
+
+func TestBuildManagedConfigIncludesVLESSTLSInbound(t *testing.T) {
+	db,err:=store.Open(filepath.Join(t.TempDir(),"tls.db")); if err!=nil { t.Fatal(err) }; defer db.Close()
+	key:=[]byte("0123456789abcdef0123456789abcdef")
+	repo:=node.NewRepositoryWithKey(db,key)
+	ctx:=context.Background()
+	in:=node.Inbound{ID:"tls-edge",Name:"TLS Edge",Protocol:"vless",Transport:"tcp",Security:"tls",ListenAddress:"127.0.0.1",ListenPort:18445,Enabled:true}
+	if err:=repo.SaveInbound(ctx,in);err!=nil{t.Fatal(err)}
+	cert:=testTLSCertificate(t)
+	if err:=repo.SaveInboundSecret(ctx,in.ID,cert);err!=nil{t.Fatal(err)}
+	uuid,err:=GenerateVLESSUUID();if err!=nil{t.Fatal(err)}
+	entry:=node.ClientEntry{ID:"tls-client",InboundID:in.ID,Name:"TLS Client",EndpointHost:"edge.example.com",EndpointPort:18445,Protocol:"vless",Transport:"tcp",Security:"tls",TemplateID:"vless-tls-tcp",Fingerprint:"tls-client-fp",Enabled:true}
+	if err:=repo.SaveEntry(ctx,entry);err!=nil{t.Fatal(err)}
+	if err:=repo.SaveEntrySecret(ctx,entry.ID,map[string]string{"uuid":uuid});err!=nil{t.Fatal(err)}
+	config,err:=BuildManagedConfig(ctx,repo);if err!=nil{t.Fatal(err)}
+	if !strings.Contains(string(config),"\"certificate\"") || !strings.Contains(string(config),"\"key\"") { t.Fatalf("TLS material missing from managed config: %s",config) }
+	if strings.Contains(string(config),"edge.example.com") { t.Fatal("client-only endpoint leaked into server config") }
+}
