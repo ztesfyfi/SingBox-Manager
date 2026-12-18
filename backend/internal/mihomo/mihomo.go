@@ -2,6 +2,7 @@ package mihomo
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"strings"
 
