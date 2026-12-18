@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"math/big"
 	"path/filepath"
+	"strings"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/store"
