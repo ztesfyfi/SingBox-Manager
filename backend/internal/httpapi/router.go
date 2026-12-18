@@ -46,6 +46,8 @@ func newWithKeyAndScanner(db *sql.DB,key []byte,scanner func(context.Context)([]
 	mux.Handle("DELETE /api/v1/inbounds/{id}",auth.requireSession(http.HandlerFunc(nodeHandlers.deleteInbound)))
 	mux.Handle("POST /api/v1/inbounds/{id}/reality/credentials",auth.requireSession(http.HandlerFunc(nodeHandlers.generateRealityCredentials)))
 	mux.Handle("GET /api/v1/inbounds/{id}/reality",auth.requireSession(http.HandlerFunc(nodeHandlers.realityInfo)))
+	mux.Handle("POST /api/v1/inbounds/{id}/tls/certificate",auth.requireSession(http.HandlerFunc(nodeHandlers.saveTLSCertificate)))
+	mux.Handle("GET /api/v1/inbounds/{id}/tls/certificate",auth.requireSession(http.HandlerFunc(nodeHandlers.tlsCertificateInfo)))
 	mux.Handle("GET /api/v1/client-entries",auth.requireSession(http.HandlerFunc(nodeHandlers.listEntries)))
 	mux.Handle("POST /api/v1/client-entries",auth.requireSession(http.HandlerFunc(nodeHandlers.saveEntry)))
 	mux.Handle("DELETE /api/v1/client-entries/{id}",auth.requireSession(http.HandlerFunc(nodeHandlers.deleteEntry)))
