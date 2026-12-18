@@ -175,7 +175,7 @@ func (r *Repository) SaveGeneratedBatch(ctx context.Context, entries []ClientEnt
 		if err!=nil{return err};inbound.ListenPort=uint16(port);inbound.Enabled=enabled==1;inbound.IPv6Only=ipv6==1
 		if !inbound.Enabled{return fmt.Errorf("generated entry inbound %q is disabled",entry.InboundID)}
 		if err=entry.ValidateFor(inbound);err!=nil{return err}
-		if !validUUID(uuids[index]){return fmt.Errorf("generated entry %q has an invalid UUID",entry.ID)}
+		if !validUUIDValue(uuids[index]){return fmt.Errorf("generated entry %q has an invalid UUID",entry.ID)}
 		cats:=[]string{}
 		if entry.Security=="reality"{cats=append(cats,"reality")}
 		if entry.Security=="tls"{cats=append(cats,"tls")}
@@ -195,6 +195,15 @@ func (r *Repository) SaveGeneratedBatch(ctx context.Context, entries []ClientEnt
 		for _,cat:=range cats{if !categoryFingerprints[cat][entry.Fingerprint]{categoryFingerprints[cat][entry.Fingerprint]=true;counts[cat]++}}
 	}
 	return tx.Commit()
+}
+
+func validUUIDValue(value string) bool {
+	if len(value)!=36 { return false }
+	for index,ch:=range value {
+		if index==8||index==13||index==18||index==23 { if ch!='-' { return false };continue }
+		if !((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')||(ch>='A'&&ch<='F')) { return false }
+	}
+	return true
 }
 
 func boolInt(v bool) int { if v{return 1};return 0 }
