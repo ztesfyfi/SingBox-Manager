@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -23,6 +25,11 @@ type generatorPreviewRequest struct {
 	Candidates []generatorCandidateRequest `json:"candidates"`
 }
 
+type generatorApplyRequest struct {
+	Candidates []generatorCandidateRequest `json:"candidates"`
+	ExpectedPlanSHA256 string `json:"expected_plan_sha256"`
+}
+
 func (a *nodeAPI) getGeneratorSettings(w http.ResponseWriter,r *http.Request) {
 	settings,err:=generator.LoadSettings(r.Context(),a.repo.DB)
 	if err!=nil { writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to load entry generator settings"});return }
@@ -38,32 +45,30 @@ func (a *nodeAPI) saveGeneratorSettings(w http.ResponseWriter,r *http.Request) {
 	writeJSON(w,http.StatusOK,map[string]any{"saved":true,"settings":settings})
 }
 
-func (a *nodeAPI) previewEntryGeneration(w http.ResponseWriter,r *http.Request) {
-	var q generatorPreviewRequest
-	if !decodeJSON(w,r,&q) { return }
-	settings,err:=generator.LoadSettings(r.Context(),a.repo.DB)
-	if err!=nil { writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to load entry generator settings"});return }
-	existing,err:=a.repo.ListEntries(r.Context())
-	if err!=nil { writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to load existing entries"});return }
+func (a *nodeAPI) buildEntryGenerationPlan(ctx context.Context,q generatorPreviewRequest) (generator.Plan,error) {
+	settings,err:=generator.LoadSettings(ctx,a.repo.DB)
+	if err!=nil { return generator.Plan{},fmt.Errorf("unable to load entry generator settings: %w",err) }
+	existing,err:=a.repo.ListEntries(ctx)
+	if err!=nil { return generator.Plan{},fmt.Errorf("unable to load existing entries: %w",err) }
 	candidates:=make([]generator.Candidate,0,len(q.Candidates))
 	for index,item:=range q.Candidates {
-		inbound,err:=a.repo.GetInbound(r.Context(),strings.TrimSpace(item.InboundID))
-		if err!=nil { writeJSON(w,http.StatusUnprocessableEntity,map[string]any{"candidate_index":index,"error":"candidate references an unknown inbound"});return }
-		if !inbound.Enabled { writeJSON(w,http.StatusUnprocessableEntity,map[string]any{"candidate_index":index,"error":"candidate inbound is disabled"});return }
+		inbound,err:=a.repo.GetInbound(ctx,strings.TrimSpace(item.InboundID))
+		if err!=nil { return generator.Plan{},fmt.Errorf("candidate %d references an unknown inbound",index) }
+		if !inbound.Enabled { return generator.Plan{},fmt.Errorf("candidate %d inbound is disabled",index) }
 		host:=strings.TrimSpace(item.EndpointHost)
-		if host=="" || strings.ContainsAny(host," \t\r\n/") { writeJSON(w,http.StatusBadRequest,map[string]any{"candidate_index":index,"error":"endpoint_host must be a hostname or IP address"});return }
+		if host=="" || strings.ContainsAny(host," \t\r\n/") { return generator.Plan{},fmt.Errorf("candidate %d endpoint_host must be a hostname or IP address",index) }
 		if _,ipErr:=netip.ParseAddr(host);ipErr!=nil && !singbox.ValidHandshakeHost(host) {
-			writeJSON(w,http.StatusBadRequest,map[string]any{"candidate_index":index,"error":"endpoint_host must be a valid hostname or IP address"});return
+			return generator.Plan{},fmt.Errorf("candidate %d endpoint_host must be a valid hostname or IP address",index)
 		}
 		templateID:=""
 		switch {
 		case inbound.Protocol=="vless" && inbound.Transport=="tcp" && inbound.Security=="reality": templateID="vless-reality-tcp"
 		case inbound.Protocol=="vless" && inbound.Transport=="tcp" && inbound.Security=="tls": templateID="vless-tls-tcp"
-		default: writeJSON(w,http.StatusUnprocessableEntity,map[string]any{"candidate_index":index,"error":"no compatible entry template for this inbound"});return
+		default: return generator.Plan{},fmt.Errorf("candidate %d has no compatible entry template",index)
 		}
 		for _,tag:=range item.CategoryTags {
 			if strings.EqualFold(strings.TrimSpace(tag),"cdn") {
-				writeJSON(w,http.StatusUnprocessableEntity,map[string]any{"candidate_index":index,"error":"CDN candidates are disabled until an explicit verified origin/relay path can be stored and checked"});return
+				return generator.Plan{},fmt.Errorf("candidate %d: CDN candidates are disabled until an explicit verified origin/relay path can be stored and checked",index)
 			}
 		}
 		entry:=node.ClientEntry{
@@ -74,10 +79,46 @@ func (a *nodeAPI) previewEntryGeneration(w http.ResponseWriter,r *http.Request) 
 		if entry.Name=="" { entry.Name=host }
 		entry.Fingerprint=generator.Fingerprint(entry)
 		entry.ID="auto-"+entry.Fingerprint[:20]
-		if err:=entry.ValidateFor(inbound);err!=nil { writeJSON(w,http.StatusBadRequest,map[string]any{"candidate_index":index,"error":err.Error()});return }
+		if err:=entry.ValidateFor(inbound);err!=nil { return generator.Plan{},fmt.Errorf("candidate %d: %w",index,err) }
 		candidates=append(candidates,generator.Candidate{Entry:entry,Priority:item.Priority})
 	}
-	plan,err:=generator.PlanEntries(existing,candidates,settings)
-	if err!=nil { writeJSON(w,http.StatusBadRequest,map[string]string{"error":err.Error()});return }
-	writeJSON(w,http.StatusOK,plan)
+	return generator.PlanEntries(existing,candidates,settings)
+}
+
+func (a *nodeAPI) previewEntryGeneration(w http.ResponseWriter,r *http.Request) {
+	var q generatorPreviewRequest
+	if !decodeJSON(w,r,&q) { return }
+	plan,err:=a.buildEntryGenerationPlan(r.Context(),q)
+	if err!=nil { writeJSON(w,http.StatusUnprocessableEntity,map[string]string{"error":err.Error()});return }
+	digest,err:=generator.PlanDigest(plan)
+	if err!=nil { writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to calculate preview digest"});return }
+	writeJSON(w,http.StatusOK,map[string]any{"plan":plan,"plan_sha256":digest})
+}
+
+func (a *nodeAPI) applyEntryGeneration(w http.ResponseWriter,r *http.Request) {
+	var q generatorApplyRequest
+	if !decodeJSON(w,r,&q) { return }
+	if len(q.ExpectedPlanSHA256)!=64 { writeJSON(w,http.StatusBadRequest,map[string]string{"error":"expected_plan_sha256 from preview is required"});return }
+	plan,err:=a.buildEntryGenerationPlan(r.Context(),generatorPreviewRequest{Candidates:q.Candidates})
+	if err!=nil { writeJSON(w,http.StatusUnprocessableEntity,map[string]string{"error":err.Error()});return }
+	digest,err:=generator.PlanDigest(plan)
+	if err!=nil { writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to calculate plan digest"});return }
+	if digest!=q.ExpectedPlanSHA256 { writeJSON(w,http.StatusConflict,map[string]string{"error":"entry data or generator settings changed after preview; preview again"});return }
+	if len(plan.Accepted)==0 { writeJSON(w,http.StatusOK,map[string]any{"created":0,"items":[]any{},"plan_sha256":digest});return }
+	settings:=plan.Settings
+	entries:=make([]node.ClientEntry,0,len(plan.Accepted))
+	uuids:=make([]string,0,len(plan.Accepted))
+	for _,decision:=range plan.Accepted {
+		uuid,err:=singbox.GenerateVLESSUUID()
+		if err!=nil { writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to generate client UUIDs"});return }
+		entries=append(entries,decision.Entry)
+		uuids=append(uuids,uuid)
+	}
+	limits:=node.EntryLimits{Global:settings.GlobalLimit,Reality:settings.RealityLimit,CDN:settings.CDNLimit,TLS:settings.TLSLimit}
+	if err:=a.repo.SaveGeneratedBatch(r.Context(),entries,uuids,limits);err!=nil {
+		writeJSON(w,http.StatusConflict,map[string]any{"created":0,"error":err.Error()});return
+	}
+	items:=make([]map[string]string,0,len(entries))
+	for i,entry:=range entries { items=append(items,map[string]string{"entry_id":entry.ID,"name":entry.Name,"uuid":uuids[i],"uuid_display":"shown_once"}) }
+	writeJSON(w,http.StatusCreated,map[string]any{"created":len(items),"items":items,"plan_sha256":digest})
 }
