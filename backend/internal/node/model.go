@@ -32,6 +32,7 @@ type ClientEntry struct {
 	Fingerprint    string
 	Enabled        bool
 	SortOrder      int
+	CategoryTags   []string
 }
 
 func (i Inbound) Validate() error {
