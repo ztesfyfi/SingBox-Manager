@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/mihomo"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/subscription"
@@ -77,13 +78,24 @@ func(a *subscriptionAPI) serve(w http.ResponseWriter,r *http.Request){
 	record,err:=a.store.LookupToken(r.Context(),token)
 	if err!=nil{http.NotFound(w,r);return}
 	if !a.allowRequest(token,time.Now()){writeJSON(w,http.StatusTooManyRequests,map[string]string{"error":"subscription rate limit exceeded"});return}
-	if record.Format!="v2ray-base64"{writeJSON(w,http.StatusNotImplemented,map[string]string{"error":"subscription format is not implemented"});return}
-	payload,err:=subscription.BuildV2RayBase64(r.Context(),a.repo,a.manager)
+	var payload []byte
+	contentType:="text/plain; charset=utf-8"
+	filename:="subscription.txt"
+	switch record.Format {
+	case "v2ray-base64":
+		payload,err=subscription.BuildV2RayBase64(r.Context(),a.repo,a.manager)
+	case "clash-yaml":
+		payload,err=mihomo.BuildYAML(r.Context(),a.repo,a.manager)
+		contentType="application/yaml; charset=utf-8"
+		filename="mihomo.yaml"
+	default:
+		writeJSON(w,http.StatusNotImplemented,map[string]string{"error":"subscription format is not implemented"});return
+	}
 	if err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"no validated nodes are currently available"});return}
-	w.Header().Set("Content-Type","text/plain; charset=utf-8")
+	w.Header().Set("Content-Type",contentType)
 	w.Header().Set("Cache-Control","no-store")
-	w.Header().Set("Content-Disposition","inline; filename=subscription.txt")
+	w.Header().Set("Content-Disposition","inline; filename="+filename)
 	w.WriteHeader(http.StatusOK)
 	_,_=w.Write(payload)
-	_,_=w.Write([]byte("\n"))
+	if record.Format=="v2ray-base64"{_,_=w.Write([]byte("\n"))}
 }
