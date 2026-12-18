@@ -14,12 +14,12 @@
 ## V0.2.0 节点管理与协议模板
 - [x] 真实 inbound 与客户端 entry 分离的数据模型和关联关系
 - [x] VLESS REALITY/TCP（服务端/客户端配置构建、加密凭据和真实 sing-box 版本校验）
-- [ ] VLESS TLS/TCP
+- [x] VLESS TLS/TCP（PEM 证书/私钥匹配与有效期校验、加密存储、服务端配置组装、客户端 sing-box 导出、固定 sing-box 版本真实校验；自动 ACME 续期待后续）
 - [ ] Trojan、Shadowsocks（按 sing-box 版本能力逐步支持）
 - [ ] 协议、传输、安全层模板及兼容矩阵
 - [x] 多节点管理、数据库监听冲突检测及系统 socket 预检
-- [x] 服务端 inbound 与客户端入口成对生成和校验（REALITY）
-- [x] 单入口 sing-box outbound JSON 导出（REALITY）
+- [x] 服务端 inbound 与客户端入口成对生成和校验（REALITY/TLS）
+- [x] 单入口 sing-box outbound JSON 导出（REALITY/TLS）
 - [x] 多个客户端入口复用真实 inbound，不按入口创建独立进程
 - [ ] 单入口配置预览、启停、编辑和删除
 
