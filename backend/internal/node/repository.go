@@ -131,6 +131,7 @@ func (r *Repository) getSecret(ctx context.Context,table,idColumn,aad,id string,
 
 
 type EntryLimits struct {
+	ExpectedSettingsJSON string
 	Global int
 	Reality int
 	CDN int
@@ -147,6 +148,7 @@ func (r *Repository) SaveGeneratedBatch(ctx context.Context, entries []ClientEnt
 		if value<0 { return fmt.Errorf("%s entry limit cannot be negative",name) }
 	}
 	tx,err:=r.DB.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+	if limits.ExpectedSettingsJSON!="" { var currentSettings string; if err:=tx.QueryRowContext(ctx,`SELECT value FROM settings WHERE key=?`,"entry_generator_settings").Scan(&currentSettings);err!=nil{return err};if currentSettings!=limits.ExpectedSettingsJSON{return fmt.Errorf("generator settings changed after preview")} }
 	rows,err:=tx.QueryContext(ctx,`SELECT fingerprint,security,category_tags FROM client_entries`)
 	if err!=nil{return err}
 	fingerprints:=map[string]bool{}
