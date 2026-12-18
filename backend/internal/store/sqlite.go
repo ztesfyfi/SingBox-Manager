@@ -48,6 +48,10 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateSubscriptionsV4(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -118,5 +122,33 @@ func migrateSecretsV3(db *sql.DB) error {
 		if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 3: %w", err) }
 	}
 	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 3: %w", err) }
+	return nil
+}
+
+
+func migrateSubscriptionsV4(db *sql.DB) error {
+	applied,err:=migrationApplied(db,4)
+	if err!=nil{return fmt.Errorf("check migration 4: %w",err)}
+	if applied{return nil}
+	tx,err:=db.Begin()
+	if err!=nil{return fmt.Errorf("begin migration 4: %w",err)}
+	statements:=[]string{
+		`CREATE TABLE subscriptions (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			format TEXT NOT NULL,
+			token_hash TEXT NOT NULL UNIQUE,
+			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+			expires_at DATETIME NULL,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX idx_subscriptions_enabled ON subscriptions(enabled)`,
+		`INSERT INTO schema_migrations(version) VALUES (4)`,
+	}
+	for _,statement:=range statements{
+		if _,err:=tx.Exec(statement);err!=nil{_ = tx.Rollback();return fmt.Errorf("apply migration 4: %w",err)}
+	}
+	if err:=tx.Commit();err!=nil{return fmt.Errorf("commit migration 4: %w",err)}
 	return nil
 }
