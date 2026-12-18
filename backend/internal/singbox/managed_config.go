@@ -36,24 +36,13 @@ func BuildManagedConfig(ctx context.Context, repo *node.Repository) ([]byte, err
 		if !inbound.Enabled {
 			continue
 		}
-		if inbound.Protocol != "vless" || inbound.Transport != "tcp" || inbound.Security != "reality" {
+		if inbound.Protocol != "vless" || inbound.Transport != "tcp" || (inbound.Security != "reality" && inbound.Security != "tls") {
 			return nil, fmt.Errorf("enabled inbound %q uses unsupported managed config combination: %s/%s/%s",
 				inbound.ID, inbound.Protocol, inbound.Transport, inbound.Security)
 		}
 		linked := entriesByInbound[inbound.ID]
 		if len(linked) == 0 {
 			return nil, fmt.Errorf("enabled inbound %q has no enabled client entries", inbound.ID)
-		}
-
-		var secret struct {
-			PrivateKey      string `json:"private_key"`
-			PublicKey       string `json:"public_key"`
-			ShortID         string `json:"short_id"`
-			HandshakeServer string `json:"handshake_server"`
-			HandshakePort   uint16 `json:"handshake_port"`
-		}
-		if err := repo.GetInboundSecret(ctx, inbound.ID, &secret); err != nil {
-			return nil, fmt.Errorf("load REALITY credentials for inbound %q: %w", inbound.ID, err)
 		}
 		users := make([]VLESSUser, 0, len(linked))
 		for _, entry := range linked {
@@ -66,20 +55,33 @@ func BuildManagedConfig(ctx context.Context, repo *node.Repository) ([]byte, err
 			users = append(users, VLESSUser{Name: entry.Name, UUID: entrySecret.UUID})
 		}
 
-		credentials := RealityCredentials{
-			PrivateKey: secret.PrivateKey,
-			PublicKey:  secret.PublicKey,
-			ShortID:    secret.ShortID,
+		var config map[string]any
+		if inbound.Security == "reality" {
+			var secret struct {
+				PrivateKey string `json:"private_key"`
+				PublicKey string `json:"public_key"`
+				ShortID string `json:"short_id"`
+				HandshakeServer string `json:"handshake_server"`
+				HandshakePort uint16 `json:"handshake_port"`
+			}
+			if err := repo.GetInboundSecret(ctx, inbound.ID, &secret); err != nil {
+				return nil, fmt.Errorf("load REALITY credentials for inbound %q: %w", inbound.ID, err)
+			}
+			config, err = BuildVLESSRealityInbound(RealityInboundOptions{
+				Tag: "managed-" + inbound.ID, Listen: inbound.ListenAddress, ListenPort: inbound.ListenPort,
+				HandshakeServer: secret.HandshakeServer, HandshakePort: secret.HandshakePort, Users: users,
+				Credentials: RealityCredentials{PrivateKey: secret.PrivateKey, PublicKey: secret.PublicKey, ShortID: secret.ShortID},
+			})
+		} else {
+			var secret TLSCertificate
+			if err := repo.GetInboundSecret(ctx, inbound.ID, &secret); err != nil {
+				return nil, fmt.Errorf("load TLS certificate for inbound %q: %w", inbound.ID, err)
+			}
+			config, err = BuildVLESSTLSInbound(TLSServerOptions{
+				Tag: "managed-" + inbound.ID, Listen: inbound.ListenAddress, ListenPort: inbound.ListenPort,
+				Users: users, Certificate: secret,
+			})
 		}
-		config, err := BuildVLESSRealityInbound(RealityInboundOptions{
-			Tag:             "managed-" + inbound.ID,
-			Listen:          inbound.ListenAddress,
-			ListenPort:      inbound.ListenPort,
-			HandshakeServer: secret.HandshakeServer,
-			HandshakePort:   secret.HandshakePort,
-			Users:           users,
-			Credentials:     credentials,
-		})
 		if err != nil {
 			return nil, fmt.Errorf("build inbound %q: %w", inbound.ID, err)
 		}
