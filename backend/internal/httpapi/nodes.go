@@ -11,6 +11,7 @@ import (
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/configapply"
 	"strings"
+	"time"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/portscan"
@@ -22,6 +23,7 @@ type inboundRequest struct { ID string `json:"id"`; Name string `json:"name"`; P
 type entryRequest struct { ID string `json:"id"`; InboundID string `json:"inbound_id"`; Name string `json:"name"`; EndpointHost string `json:"endpoint_host"`; EndpointPort uint16 `json:"endpoint_port"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; TemplateID string `json:"template_id"`; Fingerprint string `json:"fingerprint"`; Enabled bool `json:"enabled"`; SortOrder int `json:"sort_order"` }
 type realityCredentialRequest struct { HandshakeServer string `json:"handshake_server"`; HandshakePort uint16 `json:"handshake_port"`; Reset bool `json:"reset"` }
 type resetCredentialRequest struct { Reset bool `json:"reset"` }
+type tlsCertificateRequest struct { CertificatePEM string `json:"certificate_pem"`; PrivateKeyPEM string `json:"private_key_pem"`; Reset bool `json:"reset"` }
 
 func(a *nodeAPI)listInbounds(w http.ResponseWriter,r *http.Request){v,e:=a.repo.ListInbounds(r.Context());if e!=nil{writeJSON(w,500,map[string]string{"error":"database error"});return};writeJSON(w,200,map[string]any{"items":v})}
 func(a *nodeAPI)checkInboundPort(w http.ResponseWriter,r *http.Request){
@@ -170,4 +172,51 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"applied":true,"result":result})
+}
+
+ 
+func (a *nodeAPI) saveTLSCertificate(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" { writeJSON(w, http.StatusBadRequest, map[string]string{"error":"inbound id required"}); return }
+	inbound, err := a.repo.GetInbound(r.Context(), id)
+	if err != nil { writeJSON(w, http.StatusNotFound, map[string]string{"error":"inbound not found"}); return }
+	if inbound.Protocol != "vless" || inbound.Transport != "tcp" || inbound.Security != "tls" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error":"TLS certificates are supported only for VLESS TCP TLS inbounds"})
+		return
+	}
+	var q tlsCertificateRequest
+	if !decodeJSON(w, r, &q) { return }
+	certificate := singbox.TLSCertificate{CertificatePEM:q.CertificatePEM, PrivateKeyPEM:q.PrivateKeyPEM}
+	info, err := singbox.ValidateTLSCertificate(certificate, time.Now())
+	if err != nil { writeJSON(w, http.StatusBadRequest, map[string]string{"error":err.Error()}); return }
+	var existing map[string]string
+	err = a.repo.GetInboundSecret(r.Context(), id, &existing)
+	if err == nil && !q.Reset {
+		writeJSON(w, http.StatusConflict, map[string]string{"error":"TLS certificate already exists; set reset=true to replace it"})
+		return
+	}
+	if err != nil && err != sql.ErrNoRows {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"unable to inspect stored TLS certificate"})
+		return
+	}
+	if err = a.repo.SaveInboundSecret(r.Context(), id, certificate); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"unable to securely store TLS certificate"})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"inbound_id":id,"dns_names":info.DNSNames,"not_before":info.NotBefore,"not_after":info.NotAfter,"private_key_display":"stored_encrypted"})
+}
+
+func (a *nodeAPI) tlsCertificateInfo(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	inbound, err := a.repo.GetInbound(r.Context(), id)
+	if err != nil { writeJSON(w, http.StatusNotFound, map[string]string{"error":"inbound not found"}); return }
+	if inbound.Security != "tls" { writeJSON(w, http.StatusConflict, map[string]string{"error":"inbound does not use TLS"}); return }
+	var certificate singbox.TLSCertificate
+	if err = a.repo.GetInboundSecret(r.Context(), id, &certificate); err != nil {
+		if err == sql.ErrNoRows { writeJSON(w, http.StatusNotFound, map[string]string{"error":"TLS certificate not configured"}); return }
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"unable to read TLS certificate metadata"}); return
+	}
+	info, err := singbox.ValidateTLSCertificate(certificate, time.Now())
+	if err != nil { writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error":"stored TLS certificate is invalid or expired"}); return }
+	writeJSON(w, http.StatusOK, map[string]any{"inbound_id":id,"dns_names":info.DNSNames,"not_before":info.NotBefore,"not_after":info.NotAfter})
 }
