@@ -142,3 +142,21 @@ subscriptions：ID、名称、格式（v2ray-base64/clash-yaml/sing-box-json）�
 - 域名/接入端点资源管理和模板数据库。
 - CDN 入口必须有可配置、可验证的 origin/relay 路径。当前 API 明确拒绝 CDN 候选，避免把普通 TLS endpoint 伪装成 CDN 可用入口。
 - 自动入口生成器前端页面、编辑/排除规则及差异确认。
+
+
+## V2Ray Base64 远程订阅首版
+
+已实现 `v2ray-base64`：
+- 订阅创建时生成 256-bit 随机 URL-safe token，数据库只保存 SHA-256 摘要；明文仅创建/轮换时返回一次。
+- 管理 API 可列出订阅、创建订阅、轮换 token、立即撤销；可选 RFC3339 过期时间。
+- 公共只读路径为 `GET /sub/{token}`，不要求管理面板登录 Cookie。
+- 每个有效 token 限制每分钟 30 次请求；无效 token 不创建限流记录。
+- 订阅输出前先组装全部启用的服务端配置并执行 sing-box check；只导出已启用且有 UUID/服务端凭据的 VLESS REALITY/TLS TCP 节点。
+- 输出 VLESS URI 列表并使用标准 Base64 编码，设置 `text/plain` 与 `Cache-Control: no-store`。
+- 数据库保存 token 摘要、名称、格式、启用状态、过期时间；不会保存 token 明文。
+
+部署反向代理时应对 `/sub/*` 访问日志进行路径脱敏，避免代理访问日志保留完整订阅 token。
+
+尚未完成：
+- Mihomo YAML 订阅（必须基于 `configs/mihomo/default.yaml` 模板生成，不调用外部转换服务）。
+- sing-box JSON 订阅、订阅节点筛选/排序、二维码及前端管理界面。
