@@ -34,5 +34,5 @@ func TestSubscriptionTokenLifecycleAndExpiration(t *testing.T) {
 
 func TestSubscriptionRejectsUnsupportedFormat(t *testing.T) {
 	db,err:=store.Open(filepath.Join(t.TempDir(),"subscriptions.db"));if err!=nil{t.Fatal(err)};defer db.Close()
-	if _,_,err:=NewStore(db).Create(context.Background(),"Bad","clash-yaml",nil);err==nil{t.Fatal("expected unsupported format rejection")}
+	if _,_,err:=NewStore(db).Create(context.Background(),"Bad","sing-box-json",nil);err==nil{t.Fatal("expected unsupported format rejection")}
 }
