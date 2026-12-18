@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -136,7 +137,9 @@ func (a *nodeAPI) applyEntryGeneration(w http.ResponseWriter,r *http.Request) {
 		entries=append(entries,decision.Entry)
 		uuids=append(uuids,uuid)
 	}
-	limits:=node.EntryLimits{Global:settings.GlobalLimit,Reality:settings.RealityLimit,CDN:settings.CDNLimit,TLS:settings.TLSLimit}
+	settingsJSON,err:=json.Marshal(settings)
+	if err!=nil{writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to serialize generator settings"});return}
+	limits:=node.EntryLimits{ExpectedSettingsJSON:string(settingsJSON),Global:settings.GlobalLimit,Reality:settings.RealityLimit,CDN:settings.CDNLimit,TLS:settings.TLSLimit}
 	if err:=a.repo.SaveGeneratedBatch(r.Context(),entries,uuids,limits);err!=nil {
 		writeJSON(w,http.StatusConflict,map[string]any{"created":0,"error":err.Error()});return
 	}
