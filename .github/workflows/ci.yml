@@ -26,6 +26,13 @@ jobs:
           BIN_PATH="$(find /tmp/sing-box-extract -type f -name sing-box -perm -u+x -print -quit)"
           test -n "$BIN_PATH"
           echo "$(dirname "$BIN_PATH")" >> "$GITHUB_PATH"
+      - name: Install pinned Mihomo for YAML compatibility tests
+        run: |
+          curl -fsSL https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-v1-go123-v1.19.35.gz -o /tmp/mihomo.gz
+          echo "b39e6a797ebdd034b892ddeb44de749ff2aebd823a2f353434d4a0084c9790ab  /tmp/mihomo.gz" | sha256sum -c -
+          gzip -dc /tmp/mihomo.gz > /usr/local/bin/mihomo
+          chmod 0755 /usr/local/bin/mihomo
+          mihomo -v
       - name: Download dependencies
         working-directory: backend
         run: go mod tidy
