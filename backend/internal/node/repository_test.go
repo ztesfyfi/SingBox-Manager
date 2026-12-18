@@ -67,3 +67,26 @@ func TestRepositoryPersistsIPv6Only(t *testing.T) {
 	got,err:=repo.GetInbound(ctx,in.ID);if err!=nil{t.Fatal(err)}
 	if !got.IPv6Only{t.Fatal("IPv6Only flag was not persisted")}
 }
+
+func TestSaveGeneratedBatchIsAtomicAndEnforcesQuotas(t *testing.T) {
+	ctx:=context.Background()
+	db,err:=store.Open(t.TempDir()+"/generated.db");if err!=nil{t.Fatal(err)};defer db.Close()
+	repo:=node.NewRepositoryWithKey(db,[]byte("0123456789abcdef0123456789abcdef"))
+	in:=testInbound("tls-in","127.0.0.1",18447);in.Security="tls"
+	if err:=repo.SaveInbound(ctx,in);err!=nil{t.Fatal(err)}
+	entries:=[]node.ClientEntry{
+		{ID:"generated-1",InboundID:in.ID,Name:"one",EndpointHost:"one.example.com",EndpointPort:443,Protocol:"vless",Transport:"tcp",Security:"tls",TemplateID:"vless-tls-tcp",Fingerprint:"generated-fp-1",Enabled:true},
+		{ID:"generated-2",InboundID:in.ID,Name:"two",EndpointHost:"two.example.com",EndpointPort:443,Protocol:"vless",Transport:"tcp",Security:"tls",TemplateID:"vless-tls-tcp",Fingerprint:"generated-fp-2",Enabled:true},
+	}
+	uuids:=[]string{"11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222"}
+	limits:=node.EntryLimits{Global:10,Reality:10,CDN:10,TLS:1}
+	if err:=repo.SaveGeneratedBatch(ctx,entries,uuids,limits);err==nil{t.Fatal("expected TLS category quota rejection")}
+	items,err:=repo.ListEntries(ctx);if err!=nil{t.Fatal(err)}
+	if len(items)!=0{t.Fatalf("failed batch partially committed %d entries",len(items))}
+	if err:=repo.SaveGeneratedBatch(ctx,entries[:1],uuids[:1],limits);err!=nil{t.Fatal(err)}
+	items,err=repo.ListEntries(ctx);if err!=nil{t.Fatal(err)}
+	if len(items)!=1||items[0].ID!="generated-1"{t.Fatalf("unexpected committed entries: %+v",items)}
+	var secretCount int
+	if err:=db.QueryRow("SELECT COUNT(*) FROM client_entry_secrets").Scan(&secretCount);err!=nil{t.Fatal(err)}
+	if secretCount!=1{t.Fatalf("secret rows=%d, want 1",secretCount)}
+}
