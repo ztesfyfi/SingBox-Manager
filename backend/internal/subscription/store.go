@@ -43,7 +43,7 @@ func newID() (string,error) {
 func (s *Store) Create(ctx context.Context,name,format string,expiresAt *time.Time) (Record,string,error) {
 	name=strings.TrimSpace(name)
 	if name=="" { return Record{},"",fmt.Errorf("subscription name is required") }
-	if format!="v2ray-base64" { return Record{},"",fmt.Errorf("unsupported subscription format %q",format) }
+	if format!="v2ray-base64" && format!="clash-yaml" { return Record{},"",fmt.Errorf("unsupported subscription format %q",format) }
 	value,hash,err:=token();if err!=nil{return Record{},"",err}
 	id,err:=newID();if err!=nil{return Record{},"",err}
 	var expiry any
