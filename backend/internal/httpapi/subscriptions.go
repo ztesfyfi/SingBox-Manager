@@ -74,9 +74,9 @@ func(a *subscriptionAPI) allowRequest(token string,now time.Time)bool{
 func(a *subscriptionAPI) serve(w http.ResponseWriter,r *http.Request){
 	token:=strings.TrimSpace(r.PathValue("token"))
 	if token==""{http.NotFound(w,r);return}
-	if !a.allowRequest(token,time.Now()){writeJSON(w,http.StatusTooManyRequests,map[string]string{"error":"subscription rate limit exceeded"});return}
 	record,err:=a.store.LookupToken(r.Context(),token)
 	if err!=nil{http.NotFound(w,r);return}
+	if !a.allowRequest(token,time.Now()){writeJSON(w,http.StatusTooManyRequests,map[string]string{"error":"subscription rate limit exceeded"});return}
 	if record.Format!="v2ray-base64"{writeJSON(w,http.StatusNotImplemented,map[string]string{"error":"subscription format is not implemented"});return}
 	payload,err:=subscription.BuildV2RayBase64(r.Context(),a.repo,a.manager)
 	if err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"no validated nodes are currently available"});return}
