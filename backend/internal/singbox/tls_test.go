@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"os/exec"
 	"math/big"
 	"path/filepath"
 
@@ -81,4 +82,7 @@ func TestBuildManagedConfigIncludesVLESSTLSInbound(t *testing.T) {
 	config,err:=BuildManagedConfig(ctx,repo);if err!=nil{t.Fatal(err)}
 	if !strings.Contains(string(config),"\"certificate\"") || !strings.Contains(string(config),"\"key\"") { t.Fatalf("TLS material missing from managed config: %s",config) }
 	if strings.Contains(string(config),"edge.example.com") { t.Fatal("client-only endpoint leaked into server config") }
+	if _,err:=exec.LookPath("sing-box");err==nil {
+		if output,checkErr:=New().CheckConfig(ctx,config);checkErr!=nil{t.Fatalf("sing-box rejected managed TLS config: %v: %s",checkErr,output)}
+	}
 }
