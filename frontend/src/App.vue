@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 type ViewState = 'loading' | 'setup' | 'login' | 'dashboard'
+type PageState = 'overview' | 'nodes' | 'subscriptions'
 const view = ref<ViewState>('loading')
+const activePage = ref<PageState>('overview')
 const apiStatus = ref('检查中')
 const username = ref('')
 const password = ref('')
@@ -21,6 +23,43 @@ interface SystemMetrics {
   hostname?: string
 }
 const metrics = ref<SystemMetrics>({})
+
+interface SubscriptionRecord {
+  id: string
+  name: string
+  format: 'v2ray-base64' | 'clash-yaml'
+  enabled: boolean
+  expires_at?: string
+}
+interface InboundRecord {
+  id: string
+  name: string
+  protocol: string
+  security: string
+  listen_address: string
+  listen_port: number
+  enabled: boolean
+}
+interface EntryRecord {
+  id: string
+  inbound_id: string
+  name: string
+  endpoint_host: string
+  endpoint_port: number
+  security: string
+  enabled: boolean
+}
+const subscriptions = ref<SubscriptionRecord[]>([])
+const subscriptionsLoading = ref(false)
+const subscriptionName = ref('')
+const subscriptionFormat = ref<'v2ray-base64' | 'clash-yaml'>('v2ray-base64')
+const subscriptionBusy = ref(false)
+const issuedToken = ref('')
+const issuedURL = ref('')
+const inbounds = ref<InboundRecord[]>([])
+const entries = ref<EntryRecord[]>([])
+const nodesLoading = ref(false)
+
 const networkRates = ref({ rxBytesPerSecond: 0, txBytesPerSecond: 0 })
 let previousNetwork: { rx: number; tx: number; at: number } | undefined
 const singBoxStatus = ref<{installed:boolean;version?:string;service:string;config?:string;message?:string}>({installed:false,service:'检测中'})
@@ -74,16 +113,105 @@ function startMetricsPolling() {
   if (metricsTimer === undefined) metricsTimer = window.setInterval(refreshMetrics, 10000)
 }
 
-async function request(path: string, body?: Record<string, string>) {
+async function request(path: string, body?: unknown, method?: string): Promise<any> {
+  const httpMethod = method || (body !== undefined ? 'POST' : 'GET')
   const response = await fetch(path, {
-    method: body ? 'POST' : 'GET',
+    method: httpMethod,
     credentials: 'include',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   })
-  const result = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(result.error || '请求失败')
+  const contentType = response.headers.get('content-type') || ''
+  const result = contentType.includes('application/json')
+    ? await response.json().catch(() => ({}))
+    : await response.text()
+  if (!response.ok) throw new Error(typeof result === 'object' ? result.error || '请求失败' : result || '请求失败')
   return result
+}
+
+async function loadSubscriptions() {
+  subscriptionsLoading.value = true
+  try {
+    const result = await request('/api/v1/subscriptions')
+    subscriptions.value = result.items || []
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '订阅列表加载失败')
+  } finally {
+    subscriptionsLoading.value = false
+  }
+}
+
+async function loadNodes() {
+  nodesLoading.value = true
+  try {
+    const [inboundResult, entryResult] = await Promise.all([
+      request('/api/v1/inbounds'),
+      request('/api/v1/client-entries'),
+    ])
+    inbounds.value = inboundResult.items || []
+    entries.value = entryResult.items || []
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '节点列表加载失败')
+  } finally {
+    nodesLoading.value = false
+  }
+}
+
+function handlePageSelect(index: string) {
+  activePage.value = index as PageState
+  issuedToken.value = ''
+  issuedURL.value = ''
+  if (activePage.value === 'subscriptions') void loadSubscriptions()
+  if (activePage.value === 'nodes') void loadNodes()
+}
+
+async function createSubscription() {
+  if (!subscriptionName.value.trim() || subscriptionBusy.value) return
+  subscriptionBusy.value = true
+  try {
+    const result = await request('/api/v1/subscriptions', { name: subscriptionName.value.trim(), format: subscriptionFormat.value })
+    issuedToken.value = result.token
+    issuedURL.value = window.location.origin + result.url_path
+    subscriptionName.value = ''
+    await loadSubscriptions()
+    ElMessage.success('订阅创建成功。密钥只显示这一次，请立即保存。')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '创建订阅失败')
+  } finally {
+    subscriptionBusy.value = false
+  }
+}
+
+async function rotateSubscription(id: string) {
+  try {
+    const result = await request('/api/v1/subscriptions/' + id + '/rotate', {})
+    issuedToken.value = result.token
+    issuedURL.value = window.location.origin + result.url_path
+    ElMessage.success('订阅密钥已轮换，旧链接立即失效。')
+    await loadSubscriptions()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '轮换失败')
+  }
+}
+
+async function revokeSubscription(id: string) {
+  try {
+    await ElMessageBox.confirm('撤销后该订阅链接将立即失效，确定继续吗？', '撤销订阅', { type: 'warning' })
+    await request('/api/v1/subscriptions/' + id + '/revoke', {})
+    ElMessage.success('订阅已撤销')
+    await loadSubscriptions()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error instanceof Error ? error.message : '撤销失败')
+  }
+}
+
+async function copyText(value: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+    ElMessage.success('已复制到剪贴板')
+  } catch {
+    ElMessage.error('复制失败，请手动选择并复制')
+  }
 }
 
 async function initialize() {
@@ -183,10 +311,10 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
   <el-container v-else class="layout">
     <el-aside width="220px" class="sidebar">
       <div class="brand">SingBox<span>Manager</span></div>
-      <el-menu default-active="overview" class="menu">
+      <el-menu :default-active="activePage" class="menu" @select="handlePageSelect">
         <el-menu-item index="overview">总览</el-menu-item>
-        <el-menu-item index="nodes" disabled>节点管理（开发中）</el-menu-item>
-        <el-menu-item index="subscriptions" disabled>订阅管理（开发中）</el-menu-item>
+        <el-menu-item index="nodes">节点管理</el-menu-item>
+        <el-menu-item index="subscriptions">订阅管理</el-menu-item>
         <el-menu-item index="traffic" disabled>流量统计（开发中）</el-menu-item>
         <el-menu-item index="settings" disabled>系统设置（开发中）</el-menu-item>
       </el-menu>
@@ -194,7 +322,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
     </el-aside>
     <el-container>
       <el-header class="topbar">
-        <span>控制台 / 总览</span>
+        <span>控制台 / {{ activePage === 'overview' ? '总览' : activePage === 'nodes' ? '节点管理' : '订阅管理' }}</span>
         <div class="top-actions">
           <el-tag type="info" effect="plain">版本 {{ version }}</el-tag>
           <span class="user-label">{{ currentUser }}</span>
@@ -202,6 +330,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
         </div>
       </el-header>
       <el-main class="content">
+        <template v-if="activePage === 'overview'">
         <div class="page-heading">
           <div><h1>服务器总览</h1><p>管理 sing-box 服务与服务器运行状态</p></div>
           <el-tag :type="apiStatus === '运行正常' ? 'success' : 'warning'">{{ apiStatus }}</el-tag>
@@ -261,6 +390,74 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
           当前版本已启用管理员登录。部署时请保持后端仅监听 127.0.0.1，并通过 HTTPS 反向代理访问。网络速度根据主机网卡累计计数计算，不代表 sing-box 节点流量。sing-box 检测和配置检查为只读操作，不会启动、停止或修改现有服务。
         </el-card>
         <div class="action-row"><el-button type="primary" plain :loading="checkingConfig" :disabled="!singBoxStatus.installed || !singBoxStatus.config" @click="checkSingBoxConfig">检查 sing-box 配置</el-button><span class="action-note">{{ singBoxStatus.config || '未发现默认配置文件' }}</span></div>
+
+        </template>
+        <template v-else-if="activePage === 'subscriptions'">
+          <div class="page-heading">
+            <div><h1>订阅管理</h1><p>创建 V2Ray Base64 与 Mihomo YAML 远程订阅链接</p></div>
+            <el-button @click="loadSubscriptions" :loading="subscriptionsLoading">刷新</el-button>
+          </div>
+          <el-card shadow="never" class="notice">
+            <template #header>创建订阅</template>
+            <el-form inline @submit.prevent="createSubscription">
+              <el-form-item label="订阅名称"><el-input v-model="subscriptionName" maxlength="48" placeholder="例如：手机 / Mihomo" /></el-form-item>
+              <el-form-item label="格式">
+                <el-select v-model="subscriptionFormat" style="width: 190px">
+                  <el-option label="V2Ray / V2RayN（Base64）" value="v2ray-base64" />
+                  <el-option label="Clash / Mihomo（YAML）" value="clash-yaml" />
+                </el-select>
+              </el-form-item>
+              <el-form-item><el-button type="primary" :loading="subscriptionBusy" :disabled="!subscriptionName.trim()" @click="createSubscription">创建订阅</el-button></el-form-item>
+            </el-form>
+            <el-alert v-if="issuedToken" type="success" :closable="false" show-icon title="新订阅密钥只显示一次，请立即复制保存。">
+              <template #default>
+                <div class="issued-link"><div><strong>远程订阅地址</strong><el-input :model-value="issuedURL" readonly /></div><el-button @click="copyText(issuedURL)">复制链接</el-button></div>
+                <div class="issued-link"><div><strong>订阅密钥</strong><el-input :model-value="issuedToken" readonly /></div><el-button @click="copyText(issuedToken)">复制密钥</el-button></div>
+              </template>
+            </el-alert>
+          </el-card>
+          <el-card shadow="never" class="notice">
+            <template #header>已创建的订阅</template>
+            <el-table :data="subscriptions" v-loading="subscriptionsLoading" empty-text="尚未创建订阅">
+              <el-table-column prop="name" label="名称" min-width="140" />
+              <el-table-column label="格式" min-width="170"><template #default="scope">{{ scope.row.format === 'v2ray-base64' ? 'V2Ray Base64' : 'Mihomo YAML' }}</template></el-table-column>
+              <el-table-column label="状态" width="90"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? '启用' : '已撤销' }}</el-tag></template></el-table-column>
+              <el-table-column label="过期时间" min-width="180"><template #default="scope">{{ scope.row.expires_at || '永不过期' }}</template></el-table-column>
+              <el-table-column label="操作" min-width="190" fixed="right">
+                <template #default="scope">
+                  <el-button link type="primary" :disabled="!scope.row.enabled" @click="rotateSubscription(scope.row.id)">轮换链接</el-button>
+                  <el-button link type="danger" :disabled="!scope.row.enabled" @click="revokeSubscription(scope.row.id)">撤销</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <p class="action-note">数据库只保存订阅密钥摘要。轮换后旧链接立即失效；撤销后无法恢复。建议在 Caddy 等反向代理访问日志中对 /sub/ 路径脱敏。</p>
+          </el-card>
+        </template>
+        <template v-else-if="activePage === 'nodes'">
+          <div class="page-heading"><div><h1>节点管理</h1><p>查看真实服务端入站与客户端连接入口</p></div><el-button @click="loadNodes" :loading="nodesLoading">刷新</el-button></div>
+          <el-card shadow="never" class="notice">
+            <template #header>服务端入站（{{ inbounds.length }}）</template>
+            <el-table :data="inbounds" v-loading="nodesLoading" empty-text="尚未创建入站">
+              <el-table-column prop="name" label="名称" min-width="130" />
+              <el-table-column prop="protocol" label="协议" width="90" />
+              <el-table-column prop="security" label="安全层" width="110" />
+              <el-table-column label="监听地址" min-width="180"><template #default="scope">{{ scope.row.listen_address }}:{{ scope.row.listen_port }}</template></el-table-column>
+              <el-table-column label="状态" width="90"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
+            </el-table>
+          </el-card>
+          <el-card shadow="never" class="notice">
+            <template #header>客户端入口（{{ entries.length }}）</template>
+            <el-table :data="entries" v-loading="nodesLoading" empty-text="尚未创建客户端入口">
+              <el-table-column prop="name" label="名称" min-width="130" />
+              <el-table-column prop="endpoint_host" label="连接域名/IP" min-width="180" />
+              <el-table-column prop="endpoint_port" label="端口" width="90" />
+              <el-table-column prop="security" label="安全层" width="100" />
+              <el-table-column prop="inbound_id" label="关联入站" min-width="130" />
+              <el-table-column label="状态" width="90"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
+            </el-table>
+            <p class="action-note">当前页面提供只读列表。入站创建、REALITY 凭据、TLS 证书与入口生成通过后端安全 API 管理；前端编辑表单仍在开发中。</p>
+          </el-card>
+        </template>
       </el-main>
     </el-container>
   </el-container>
