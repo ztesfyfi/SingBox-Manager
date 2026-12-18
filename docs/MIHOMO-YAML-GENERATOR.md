@@ -37,3 +37,15 @@
 - 用户可在面板修改副本，但可随时恢复项目默认模板。
 - 模板升级应展示差异；不得静默覆盖用户自定义规则。
 - 规则自定义时默认保留原有规则顺序；新增规则的插入位置必须由用户明确选择。
+
+
+## 当前实现状态
+
+- Go 后端通过 `gopkg.in/yaml.v3` 解析和序列化模板，模板嵌入二进制；`backend/internal/mihomo/default.yaml` 与仓库规范模板 `configs/mihomo/default.yaml` 由测试强制保持字节一致。
+- 从 SQLite 中读取启用的 VLESS TCP REALITY/TLS 入口，构建 Mihomo `vless` proxies；REALITY 使用 `servername`、`client-fingerprint: chrome` 和 `reality-opts.public-key/short-id`；TLS 使用 entry endpoint host 作为 SNI。
+- 同一批节点填充 `PROXY` 手动组和 `AUTO` url-test 组，保留模板原有 DNS、Geo 数据配置及六条规则顺序。
+- 生成前先组装并使用固定 sing-box 版本检查服务端配置；随后做 YAML 结构校验、代理名唯一性、策略组引用和规则目标检查。
+- 订阅格式 `clash-yaml` 已接入统一订阅 token 生命周期，响应 `application/yaml` 与 `Cache-Control: no-store`。
+- CI 固定下载官方 Mihomo v1.19.35 Linux amd64 Go 1.23 构建，验证 SHA-256，并运行 `mihomo -t -f` 检查生成配置。Mihomo VLESS 字段以官方文档为准。
+
+目前只生成 VLESS TCP REALITY/TLS；CDN、WebSocket、gRPC、XHTTP 等入口在对应服务端路径和模板完成前不会伪造输出。
