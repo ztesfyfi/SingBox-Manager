@@ -65,9 +65,9 @@ func (r *Repository) DeleteInbound(ctx context.Context,id string) error {
 }
 
 func (r *Repository) ListEntries(ctx context.Context) ([]ClientEntry,error) {
-	rows,err:=r.DB.QueryContext(ctx,`SELECT id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,template_id,fingerprint,enabled,sort_order FROM client_entries ORDER BY sort_order,id`)
+	rows,err:=r.DB.QueryContext(ctx,`SELECT id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,template_id,fingerprint,enabled,sort_order,category_tags FROM client_entries ORDER BY sort_order,id`)
 	if err!=nil{return nil,err};defer rows.Close();items:=make([]ClientEntry,0)
-	for rows.Next(){var v ClientEntry;var p,e int;if err:=rows.Scan(&v.ID,&v.InboundID,&v.Name,&v.EndpointHost,&p,&v.Protocol,&v.Transport,&v.Security,&v.TemplateID,&v.Fingerprint,&e,&v.SortOrder);err!=nil{return nil,err};v.EndpointPort=uint16(p);v.Enabled=e==1;items=append(items,v)}
+	for rows.Next(){var v ClientEntry;var p,e int;var tags string;if err:=rows.Scan(&v.ID,&v.InboundID,&v.Name,&v.EndpointHost,&p,&v.Protocol,&v.Transport,&v.Security,&v.TemplateID,&v.Fingerprint,&e,&v.SortOrder,&tags);err!=nil{return nil,err};v.EndpointPort=uint16(p);v.Enabled=e==1;if err:=json.Unmarshal([]byte(tags),&v.CategoryTags);err!=nil{return nil,fmt.Errorf("decode entry category tags: %w",err)};items=append(items,v)}
 	return items,rows.Err()
 }
 
@@ -77,9 +77,10 @@ func (r *Repository) SaveEntry(ctx context.Context,v ClientEntry) error {
 	err=tx.QueryRowContext(ctx,`SELECT id,name,protocol,transport,security,listen_address,listen_port,enabled,config_version,ipv6_only FROM inbounds WHERE id=?`,v.InboundID).Scan(&in.ID,&in.Name,&in.Protocol,&in.Transport,&in.Security,&in.ListenAddress,&port,&enabled,&in.ConfigVersion,&ipv6)
 	if err!=nil{return err};in.ListenPort=uint16(port);in.Enabled=enabled==1;in.IPv6Only=ipv6==1
 	if err=v.ValidateFor(in);err!=nil{return err}
-	_,err=tx.ExecContext(ctx,`INSERT INTO client_entries(id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,client_config_json,template_id,fingerprint,enabled,sort_order) VALUES(?,?,?,?,?,?,?,?, '{}',?,?,?,?)
-	ON CONFLICT(id) DO UPDATE SET inbound_id=excluded.inbound_id,name=excluded.name,endpoint_host=excluded.endpoint_host,endpoint_port=excluded.endpoint_port,protocol=excluded.protocol,transport=excluded.transport,security=excluded.security,template_id=excluded.template_id,fingerprint=excluded.fingerprint,enabled=excluded.enabled,sort_order=excluded.sort_order,updated_at=CURRENT_TIMESTAMP`,
-		v.ID,v.InboundID,v.Name,v.EndpointHost,v.EndpointPort,v.Protocol,v.Transport,v.Security,v.TemplateID,v.Fingerprint,boolInt(v.Enabled),v.SortOrder)
+	categoryJSON,marshalErr:=json.Marshal(v.CategoryTags);if marshalErr!=nil{return marshalErr}
+	_,err=tx.ExecContext(ctx,`INSERT INTO client_entries(id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,client_config_json,template_id,fingerprint,enabled,sort_order,category_tags) VALUES(?,?,?,?,?,?,?,?, '{}',?,?,?,?,?)
+	ON CONFLICT(id) DO UPDATE SET inbound_id=excluded.inbound_id,name=excluded.name,endpoint_host=excluded.endpoint_host,endpoint_port=excluded.endpoint_port,protocol=excluded.protocol,transport=excluded.transport,security=excluded.security,template_id=excluded.template_id,fingerprint=excluded.fingerprint,enabled=excluded.enabled,sort_order=excluded.sort_order,category_tags=excluded.category_tags,updated_at=CURRENT_TIMESTAMP`,
+		v.ID,v.InboundID,v.Name,v.EndpointHost,v.EndpointPort,v.Protocol,v.Transport,v.Security,v.TemplateID,v.Fingerprint,boolInt(v.Enabled),v.SortOrder,string(categoryJSON))
 	if err!=nil{return err};return tx.Commit()
 }
 
