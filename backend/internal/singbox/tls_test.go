@@ -1,7 +1,6 @@
 package singbox
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -60,7 +59,3 @@ func TestBuildVLESSTLSRejectsMismatchedOrExpiredCertificate(t *testing.T) {
 	if _,err:=ValidateTLSCertificate(cert,time.Now().Add(48*time.Hour));err==nil { t.Fatal("expected expired certificate rejection") }
 }
 
-func TestBuildTLSManagedConfigFromEncryptedRecords(t *testing.T) {
-	_ = context.Background()
-	_ = testTLSCertificate
-}
