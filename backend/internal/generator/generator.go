@@ -147,3 +147,9 @@ func PlanEntries(existing []node.ClientEntry, candidates []Candidate, settings S
 	plan.RealityCount=counts["reality"];plan.CDNCount=counts["cdn"];plan.TLSCount=counts["tls"]
 	return plan,nil
 }
+
+func PlanDigest(plan Plan) (string,error) {
+	raw,err:=json.Marshal(plan);if err!=nil{return "",err}
+	sum:=sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]),nil
+}
