@@ -47,7 +47,7 @@ func (s *Store) Create(ctx context.Context,name,format string,expiresAt *time.Ti
 	value,hash,err:=token();if err!=nil{return Record{},"",err}
 	id,err:=newID();if err!=nil{return Record{},"",err}
 	var expiry any
-	if expiresAt!=nil { expiry=expiresAt.UTC().Format("2006-01-02 15:04:05.999999999") }
+	if expiresAt!=nil { expiry=expiresAt.UTC().Format("2006-01-02 15:04:05") }
 	_,err=s.DB.ExecContext(ctx,`INSERT INTO subscriptions(id,name,format,token_hash,enabled,expires_at) VALUES(?,?,?,?,1,?)`,id,name,format,hash,expiry)
 	if err!=nil{return Record{},"",err}
 	record,err:=s.Get(ctx,id)
