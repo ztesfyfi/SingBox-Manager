@@ -81,3 +81,17 @@
 配置预览接口会返回当前活动配置的 SHA-256。应用接口必须同时携带预览返回的 `active_config_sha256`（作为 `expected_active_sha256`）和 `config_sha256`（作为 `expected_candidate_sha256`）。服务端会重新生成候选配置并核对摘要，避免预览后数据库数据变化导致应用了未经确认的新候选配置；活动配置摘要则防止外部修改的配置遭覆盖。应用过程只会调用固定的 `singbox-manager-core.service`；验证、原子替换、重启和健康检查失败时恢复备份。原配置的属主、属组和权限会在原子替换时保留。
 
 注意：首次部署需要先按部署说明安装 sing-box、系统用户/组、polkit 规则及两个 unit，再启用核心服务。缺少 polkit 授权或专属 unit 时，应用会失败并触发配置回滚；不会回退到重启系统通用 sing-box 服务，更不会操作 Hiddify。
+
+
+## VLESS + TLS + TCP
+
+VLESS TLS/TCP 与 REALITY 使用相同的 inbound/client-entry 解耦模型，但安全参数互斥：
+- 服务端证书通过管理员接口上传 PEM 证书链和私钥；Go 在保存前检查证书/私钥匹配、证书生效时间和过期时间。
+- 证书链和私钥以 AES-GCM 加密写入 inbound secrets，不在列表或证书信息接口返回私钥。
+- TLS 证书更新必须显式设置 `reset=true`；证书信息接口仅返回 SAN DNS 名称和有效期。
+- 服务端配置使用 sing-box TLS 的 `certificate` 与 `key` PEM 字段；不写入客户端 entry 域名。
+- 客户端 sing-box outbound 使用 entry endpoint host 作为 TLS SNI，启用 uTLS Chrome 指纹；导出不包含服务端证书私钥。
+- UUID 生成、服务端配置组装、预览/应用均支持 VLESS TLS/TCP。
+- CI 使用固定 sing-box 1.14.9 二进制检查生成的 TLS 服务端配置；单测覆盖证书与私钥不匹配、证书过期、加密存储和客户端私钥隔离。
+
+当前证书由管理员提供和轮换；自动 ACME 申请/续期尚未实现。
