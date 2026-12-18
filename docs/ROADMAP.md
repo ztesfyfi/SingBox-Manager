@@ -40,7 +40,7 @@
 - [x] 确定 Mihomo 默认 YAML 模板（基于用户提供的 cfp.yaml，移除外部 Airport Provider，改为内部节点注入）
 - [x] 明确 Go 后端本地生成 YAML，不调用第三方在线转换服务
 - [x] V2Ray/V2RayN 兼容 Base64 URI 远程订阅（VLESS REALITY/TLS TCP；随机 token 摘要存储、轮换/撤销/过期、30 次/分钟限流）
-- [ ] Clash/Mihomo YAML 远程订阅（明确客户端兼容范围）
+- [x] Clash/Mihomo YAML 远程订阅（基于项目 cfp.yaml 模板，内部 yaml.v3 生成，REALITY/TLS TCP；CI 用 Mihomo v1.19.35 实际校验）（明确客户端兼容范围）
 - [ ] sing-box 原生 JSON 订阅/配置输出
 - [ ] Mihomo YAML 生成后执行 YAML 解析、节点唯一性、策略组引用和规则目标校验
 - [ ] 每种格式独立订阅链接、名称、二维码和复制
