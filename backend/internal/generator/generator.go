@@ -37,7 +37,7 @@ func (s Settings) Validate() error {
 func LoadSettings(ctx context.Context, db *sql.DB) (Settings,error) {
 	var raw string
 	err:=db.QueryRowContext(ctx,"SELECT value FROM settings WHERE key=?",settingsKey).Scan(&raw)
-	if err==sql.ErrNoRows { return DefaultSettings(),nil }
+	if err==sql.ErrNoRows { defaults:=DefaultSettings();if saveErr:=SaveSettings(ctx,db,defaults);saveErr!=nil{return Settings{},saveErr};return defaults,nil }
 	if err!=nil { return Settings{},err }
 	var s Settings
 	if err=json.Unmarshal([]byte(raw),&s);err!=nil{return Settings{},fmt.Errorf("decode generator settings: %w",err)}
