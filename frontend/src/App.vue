@@ -175,7 +175,8 @@ function handlePageSelect(index: string) {
   issuedToken.value = ''
   issuedURL.value = ''
   if (activePage.value === 'subscriptions') void loadSubscriptions()
-  if (activePage.value === 'nodes' || activePage.value === 'generator') void loadNodes()\n  if (activePage.value === 'generator') void loadGenerator()
+  if (activePage.value === 'nodes' || activePage.value === 'generator') void loadNodes()
+  if (activePage.value === 'generator') void loadGenerator()
 }
 
 
