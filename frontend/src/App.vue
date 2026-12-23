@@ -779,11 +779,11 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
   </el-dialog>
   <el-dialog v-model="entryDialog" :title="editingEntryId ? '编辑客户端入口' : '新增客户端入口'" width="min(560px, 94vw)" destroy-on-close>
     <el-form label-position="top">
-      <el-form-item label="关联服务端入站"><el-select v-model="entryForm.inbound_id" style="width:100%"><el-option v-for="item in inbounds.filter(value => value.enabled)" :key="item.id" :label="item.name + ' · ' + item.security" :value="item.id" /></el-select></el-form-item>
+      <el-form-item label="关联服务端入站"><el-select v-model="entryForm.inbound_id" :disabled="Boolean(editingEntryId)" style="width:100%"><el-option v-for="item in inbounds.filter(value => value.enabled)" :key="item.id" :label="item.name + ' · ' + item.security" :value="item.id" /></el-select></el-form-item>
       <el-form-item label="入口名称"><el-input v-model="entryForm.name" placeholder="例如：主域名入口" /></el-form-item>
       <el-form-item label="客户端连接域名/IP"><el-input v-model="entryForm.endpoint_host" placeholder="例如：proxy.example.com" /></el-form-item>
       <el-form-item label="客户端连接端口"><el-input-number v-model="entryForm.endpoint_port" :min="1" :max="65535" /></el-form-item>
-      <el-alert type="info" :closable="false" title="保存后自动生成 VLESS UUID。UUID 只显示一次，请立即保存。" />
+      <el-alert type="info" :closable="false" :title="editingEntryId ? '编辑时不允许更换关联入站；更换协议或安全层需新建入口。' : '保存后自动生成 VLESS UUID。UUID 只显示一次，请立即保存。'" />
     </el-form>
     <template #footer><el-button @click="entryDialog=false">取消</el-button><el-button type="primary" :loading="entryBusy" :disabled="!entryForm.inbound_id || !entryForm.name.trim() || !entryForm.endpoint_host.trim()" @click="saveEntry">{{ editingEntryId ? '保存修改' : '创建入口并生成 UUID' }}</el-button></template>
   </el-dialog>
