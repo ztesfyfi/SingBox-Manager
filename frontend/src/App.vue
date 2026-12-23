@@ -310,15 +310,13 @@ async function saveEntry() {
   entryBusy.value = true
   const id = crypto.randomUUID()
   let entryCreated = false
+  let credential: any
   try {
     const fingerprint = crypto.randomUUID().replace(/-/g, '')
     const template_id = inbound.security === 'reality' ? 'vless-reality-tcp' : 'vless-tls-tcp'
     await request('/api/v1/client-entries', { id, inbound_id: inbound.id, name: entryForm.value.name.trim(), endpoint_host: entryForm.value.endpoint_host.trim(), endpoint_port: Number(entryForm.value.endpoint_port), protocol: inbound.protocol, transport: inbound.transport, security: inbound.security, template_id, fingerprint, enabled: true, sort_order: entries.value.length })
     entryCreated = true
-    const credential = await request('/api/v1/client-entries/' + id + '/uuid', {})
-    entryDialog.value = false
-    await ElMessageBox.alert('VLESS UUID：' + credential.uuid, '客户端凭据（仅显示本次）', { confirmButtonText: '我已保存' })
-    await loadNodes()
+    credential = await request('/api/v1/client-entries/' + id + '/uuid', {})
   } catch (error) {
     if (entryCreated) {
       try {
@@ -331,7 +329,18 @@ async function saveEntry() {
     } else {
       ElMessage.error(error instanceof Error ? error.message : '保存入口失败')
     }
-  } finally { entryBusy.value = false }
+    entryBusy.value = false
+    return
+  }
+  entryDialog.value = false
+  await loadNodes()
+  try {
+    await ElMessageBox.alert('VLESS UUID：' + credential.uuid, '客户端凭据（仅显示本次）', { confirmButtonText: '我已保存' })
+  } catch {
+    // Closing the one-time credential dialog must not delete a successfully created entry.
+  } finally {
+    entryBusy.value = false
+  }
 }
 async function deleteEntry(id: string) {
   try {
