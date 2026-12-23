@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 type ViewState = 'loading' | 'setup' | 'login' | 'dashboard'
-type PageState = 'overview' | 'nodes' | 'subscriptions'
+type PageState = 'overview' | 'nodes' | 'subscriptions' | 'generator'
 const view = ref<ViewState>('loading')
 const activePage = ref<PageState>('overview')
 const apiStatus = ref('检查中')
@@ -65,6 +65,12 @@ const inboundForm = ref({ name: '', security: 'reality', listen_address: '0.0.0.
 const entryDialog = ref(false)
 const entryBusy = ref(false)
 const entryForm = ref({ inbound_id: '', name: '', endpoint_host: '', endpoint_port: 443 })
+const generatorSettings = ref({ enabled: true, global_limit: 30, reality_limit: 10, cdn_limit: 10, tls_limit: 10 })
+const generatorCandidate = ref({ inbound_id: '', name: '', endpoint_host: '', endpoint_port: 443, priority: 100 })
+const generatorPlan = ref<any>(null)
+const generatorBusy = ref(false)
+const generatorSettingsBusy = ref(false)
+
 
 
 const networkRates = ref({ rxBytesPerSecond: 0, txBytesPerSecond: 0 })
@@ -169,10 +175,52 @@ function handlePageSelect(index: string) {
   issuedToken.value = ''
   issuedURL.value = ''
   if (activePage.value === 'subscriptions') void loadSubscriptions()
-  if (activePage.value === 'nodes') void loadNodes()
+  if (activePage.value === 'nodes' || activePage.value === 'generator') void loadNodes()\n  if (activePage.value === 'generator') void loadGenerator()
 }
 
 
+
+async function loadGenerator() {
+  try {
+    const result = await request('/api/v1/entry-generator/settings')
+    generatorSettings.value = result
+    if (!generatorCandidate.value.inbound_id) generatorCandidate.value.inbound_id = inbounds.value.find(item => item.enabled)?.id || ''
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '生成器设置加载失败') }
+}
+async function saveGeneratorSettings() {
+  generatorSettingsBusy.value = true
+  try {
+    const result = await request('/api/v1/entry-generator/settings', generatorSettings.value, 'PUT')
+    generatorSettings.value = result.settings
+    ElMessage.success('生成器设置已保存')
+    generatorPlan.value = null
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '保存设置失败') }
+  finally { generatorSettingsBusy.value = false }
+}
+async function previewGenerator() {
+  generatorBusy.value = true
+  try {
+    const result = await request('/api/v1/entry-generator/preview', { candidates: [{ inbound_id: generatorCandidate.value.inbound_id, name: generatorCandidate.value.name, endpoint_host: generatorCandidate.value.endpoint_host, endpoint_port: Number(generatorCandidate.value.endpoint_port), category_tags: [], priority: Number(generatorCandidate.value.priority) }] })
+    generatorPlan.value = result
+    ElMessage.success('已生成预览，请核对创建与跳过项目')
+  } catch (error) { generatorPlan.value = null; ElMessage.error(error instanceof Error ? error.message : '预览失败') }
+  finally { generatorBusy.value = false }
+}
+async function applyGeneratorPlan() {
+  if (!generatorPlan.value?.plan_sha256) return
+  try {
+    await ElMessageBox.confirm('将按当前预览结果创建入口。提交前会再次校验预览摘要与分类额度。继续？', '确认批量生成', { type: 'warning' })
+    generatorBusy.value = true
+    const result = await request('/api/v1/entry-generator/apply', {
+      candidates: [{ inbound_id: generatorCandidate.value.inbound_id, name: generatorCandidate.value.name, endpoint_host: generatorCandidate.value.endpoint_host, endpoint_port: Number(generatorCandidate.value.endpoint_port), category_tags: [], priority: Number(generatorCandidate.value.priority) }],
+      expected_plan_sha256: generatorPlan.value.plan_sha256,
+    })
+    generatorPlan.value = null
+    ElMessage.success('已创建 ' + result.created + ' 个入口；UUID 在响应中仅显示一次。')
+    await loadNodes()
+  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error instanceof Error ? error.message : '生成失败') }
+  finally { generatorBusy.value = false }
+}
 function openInboundDialog() {
   inboundForm.value = { name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' }
   inboundDialog.value = true
@@ -382,7 +430,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
       <div class="brand">SingBox<span>Manager</span></div>
       <el-menu :default-active="activePage" class="menu" @select="handlePageSelect">
         <el-menu-item index="overview">总览</el-menu-item>
-        <el-menu-item index="nodes">节点管理</el-menu-item>
+        <el-menu-item index="nodes">节点管理</el-menu-item>\n        <el-menu-item index="generator">自动入口生成器</el-menu-item>
         <el-menu-item index="subscriptions">订阅管理</el-menu-item>
         <el-menu-item index="traffic" disabled>流量统计（开发中）</el-menu-item>
         <el-menu-item index="settings" disabled>系统设置（开发中）</el-menu-item>
@@ -391,7 +439,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
     </el-aside>
     <el-container>
       <el-header class="topbar">
-        <span>控制台 / {{ activePage === 'overview' ? '总览' : activePage === 'nodes' ? '节点管理' : '订阅管理' }}</span>
+        <span>控制台 / {{ activePage === 'overview' ? '总览' : activePage === 'nodes' ? '节点管理' : activePage === 'generator' ? '自动入口生成器' : '订阅管理' }}</span>
         <div class="top-actions">
           <el-tag type="info" effect="plain">版本 {{ version }}</el-tag>
           <span class="user-label">{{ currentUser }}</span>
@@ -460,6 +508,52 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
         </el-card>
         <div class="action-row"><el-button type="primary" plain :loading="checkingConfig" :disabled="!singBoxStatus.installed || !singBoxStatus.config" @click="checkSingBoxConfig">检查 sing-box 配置</el-button><span class="action-note">{{ singBoxStatus.config || '未发现默认配置文件' }}</span></div>
 
+        </template>
+
+        <template v-else-if="activePage === 'generator'">
+          <div class="page-heading"><div><h1>自动入口生成器</h1><p>按模板和分类额度生成真实关联的 VLESS 客户端入口</p></div><el-button @click="loadGenerator">刷新设置</el-button></div>
+          <el-card shadow="never" class="notice">
+            <template #header>生成规则与额度</template>
+            <el-form label-position="top">
+              <el-form-item><el-checkbox v-model="generatorSettings.enabled">启用自动入口生成器</el-checkbox></el-form-item>
+              <el-row :gutter="12">
+                <el-col :xs="12" :sm="6"><el-form-item label="全局上限"><el-input-number v-model="generatorSettings.global_limit" :min="0" :max="1000" /></el-form-item></el-col>
+                <el-col :xs="12" :sm="6"><el-form-item label="REALITY 上限"><el-input-number v-model="generatorSettings.reality_limit" :min="0" :max="1000" /></el-form-item></el-col>
+                <el-col :xs="12" :sm="6"><el-form-item label="CDN 上限"><el-input-number v-model="generatorSettings.cdn_limit" :min="0" :max="1000" /></el-form-item></el-col>
+                <el-col :xs="12" :sm="6"><el-form-item label="TLS 上限"><el-input-number v-model="generatorSettings.tls_limit" :min="0" :max="1000" /></el-form-item></el-col>
+              </el-row>
+              <el-button :loading="generatorSettingsBusy" @click="saveGeneratorSettings">保存额度设置</el-button>
+            </el-form>
+          </el-card>
+          <el-card shadow="never" class="notice">
+            <template #header>添加候选入口</template>
+            <el-form label-position="top">
+              <el-form-item label="真实服务端入站"><el-select v-model="generatorCandidate.inbound_id" style="width:100%"><el-option v-for="item in inbounds.filter(value => value.enabled)" :key="item.id" :label="item.name + ' · ' + item.security" :value="item.id" /></el-select></el-form-item>
+              <el-row :gutter="12">
+                <el-col :xs="24" :sm="12"><el-form-item label="入口名称"><el-input v-model="generatorCandidate.name" placeholder="例如：主域名入口" /></el-form-item></el-col>
+                <el-col :xs="24" :sm="12"><el-form-item label="连接域名/IP"><el-input v-model="generatorCandidate.endpoint_host" placeholder="proxy.example.com" /></el-form-item></el-col>
+                <el-col :xs="12" :sm="8"><el-form-item label="端口"><el-input-number v-model="generatorCandidate.endpoint_port" :min="1" :max="65535" /></el-form-item></el-col>
+                <el-col :xs="12" :sm="8"><el-form-item label="优先级"><el-input-number v-model="generatorCandidate.priority" :min="-1000" :max="1000" /></el-form-item></el-col>
+              </el-row>
+              <el-alert type="info" :closable="false" title="当前生成器支持 REALITY/TLS TCP。CDN 候选在真实回源/中继路径验证完成前会被拒绝，不会生成虚假入口。" />
+              <div class="action-row"><el-button type="primary" :loading="generatorBusy" :disabled="!generatorCandidate.inbound_id || !generatorCandidate.endpoint_host.trim()" @click="previewGenerator">预览生成计划</el-button></div>
+            </el-form>
+          </el-card>
+          <el-card v-if="generatorPlan" shadow="never" class="notice">
+            <template #header>预览结果</template>
+            <el-row :gutter="12">
+              <el-col :span="8"><div class="metric-label">可创建</div><div class="metric-value">{{ generatorPlan.plan.accepted.length }}</div></el-col>
+              <el-col :span="8"><div class="metric-label">跳过</div><div class="metric-value">{{ generatorPlan.plan.skipped.length }}</div></el-col>
+              <el-col :span="8"><div class="metric-label">剩余全局额度</div><div class="metric-value">{{ generatorPlan.plan.global_remaining }}</div></el-col>
+            </el-row>
+            <el-table :data="[...generatorPlan.plan.accepted, ...generatorPlan.plan.skipped, ...generatorPlan.plan.unchanged]" empty-text="无候选结果">
+              <el-table-column prop="entry.name" label="入口" min-width="150" />
+              <el-table-column prop="action" label="动作" width="100" />
+              <el-table-column prop="reason" label="原因" min-width="180" />
+            </el-table>
+            <p class="action-note">计划摘要：{{ generatorPlan.plan_sha256 }}</p>
+            <el-button type="primary" :disabled="generatorPlan.plan.accepted.length === 0" :loading="generatorBusy" @click="applyGeneratorPlan">确认并创建入口</el-button>
+          </el-card>
         </template>
         <template v-else-if="activePage === 'subscriptions'">
           <div class="page-heading">
