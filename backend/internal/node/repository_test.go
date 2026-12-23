@@ -90,3 +90,22 @@ func TestSaveGeneratedBatchIsAtomicAndEnforcesQuotas(t *testing.T) {
 	if err:=db.QueryRow("SELECT COUNT(*) FROM client_entry_secrets").Scan(&secretCount);err!=nil{t.Fatal(err)}
 	if secretCount!=1{t.Fatalf("secret rows=%d, want 1",secretCount)}
 }
+
+func TestRepositoryEntryCannotMoveBetweenInbounds(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(t.TempDir()+"/move.db")
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	repo := node.NewRepository(db)
+	first := testInbound("first", "127.0.0.1", 18443)
+	second := testInbound("second", "127.0.0.1", 18444)
+	if err := repo.SaveInbound(ctx, first); err != nil { t.Fatal(err) }
+	if err := repo.SaveInbound(ctx, second); err != nil { t.Fatal(err) }
+	entry := node.ClientEntry{ID:"stable-entry", InboundID:first.ID, Name:"entry", EndpointHost:"edge.example.com", EndpointPort:443, Protocol:"vless", Transport:"tcp", Security:"reality", TemplateID:"vless-reality-tcp", Fingerprint:"stable-fp", Enabled:true}
+	if err := repo.SaveEntry(ctx, entry); err != nil { t.Fatal(err) }
+	entry.InboundID = second.ID
+	if err := repo.SaveEntry(ctx, entry); err == nil { t.Fatal("expected inbound reassignment to be rejected") }
+	stored, err := repo.ListEntries(ctx)
+	if err != nil { t.Fatal(err) }
+	if len(stored) != 1 || stored[0].InboundID != first.ID { t.Fatalf("entry binding changed unexpectedly: %#v", stored) }
+}
