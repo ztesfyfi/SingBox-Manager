@@ -59,6 +59,13 @@ const issuedURL = ref('')
 const inbounds = ref<InboundRecord[]>([])
 const entries = ref<EntryRecord[]>([])
 const nodesLoading = ref(false)
+const inboundDialog = ref(false)
+const inboundBusy = ref(false)
+const inboundForm = ref({ name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' })
+const entryDialog = ref(false)
+const entryBusy = ref(false)
+const entryForm = ref({ inbound_id: '', name: '', endpoint_host: '', endpoint_port: 443 })
+
 
 const networkRates = ref({ rxBytesPerSecond: 0, txBytesPerSecond: 0 })
 let previousNetwork: { rx: number; tx: number; at: number } | undefined
@@ -165,6 +172,68 @@ function handlePageSelect(index: string) {
   if (activePage.value === 'nodes') void loadNodes()
 }
 
+
+function openInboundDialog() {
+  inboundForm.value = { name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' }
+  inboundDialog.value = true
+}
+async function saveInbound() {
+  if (inboundBusy.value) return
+  inboundBusy.value = true
+  try {
+    const id = crypto.randomUUID()
+    await request('/api/v1/inbounds', { id, name: inboundForm.value.name.trim(), protocol: 'vless', transport: 'tcp', security: inboundForm.value.security, listen_address: inboundForm.value.listen_address.trim(), listen_port: Number(inboundForm.value.listen_port), enabled: inboundForm.value.enabled })
+    if (inboundForm.value.security === 'reality') {
+      await request('/api/v1/inbounds/' + id + '/reality/credentials', { handshake_server: inboundForm.value.handshake_server.trim(), handshake_port: Number(inboundForm.value.handshake_port) })
+    } else if (inboundForm.value.certificate_pem.trim() && inboundForm.value.private_key_pem.trim()) {
+      await request('/api/v1/inbounds/' + id + '/tls/certificate', { certificate_pem: inboundForm.value.certificate_pem, private_key_pem: inboundForm.value.private_key_pem })
+    } else {
+      ElMessage.warning('入站已保存，但未配置 TLS 证书；请稍后补充证书。')
+    }
+    inboundDialog.value = false
+    ElMessage.success('服务端入站已保存')
+    await loadNodes()
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '保存入站失败') }
+  finally { inboundBusy.value = false }
+}
+function openEntryDialog() {
+  const first = inbounds.value.find(item => item.enabled)
+  entryForm.value = { inbound_id: first?.id || '', name: '', endpoint_host: '', endpoint_port: 443 }
+  entryDialog.value = true
+}
+async function saveEntry() {
+  if (entryBusy.value) return
+  const inbound = inbounds.value.find(item => item.id === entryForm.value.inbound_id)
+  if (!inbound) { ElMessage.error('请先选择有效入站'); return }
+  entryBusy.value = true
+  try {
+    const id = crypto.randomUUID()
+    const fingerprint = crypto.randomUUID().replace(/-/g, '')
+    const template_id = inbound.security === 'reality' ? 'vless-reality-tcp' : 'vless-tls-tcp'
+    await request('/api/v1/client-entries', { id, inbound_id: inbound.id, name: entryForm.value.name.trim(), endpoint_host: entryForm.value.endpoint_host.trim(), endpoint_port: Number(entryForm.value.endpoint_port), protocol: inbound.protocol, transport: inbound.transport, security: inbound.security, template_id, fingerprint, enabled: true, sort_order: entries.value.length })
+    const credential = await request('/api/v1/client-entries/' + id + '/uuid', {})
+    entryDialog.value = false
+    await ElMessageBox.alert('VLESS UUID：' + credential.uuid, '客户端凭据（仅显示本次）', { confirmButtonText: '我已保存' })
+    await loadNodes()
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '保存入口失败') }
+  finally { entryBusy.value = false }
+}
+async function deleteEntry(id: string) {
+  try {
+    await ElMessageBox.confirm('删除后该客户端入口将从订阅中移除，确定继续？', '删除入口', { type: 'warning' })
+    await request('/api/v1/client-entries/' + id, undefined, 'DELETE')
+    ElMessage.success('入口已删除')
+    await loadNodes()
+  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error instanceof Error ? error.message : '删除失败') }
+}
+async function deleteInbound(id: string) {
+  try {
+    await ElMessageBox.confirm('仅当没有客户端入口引用时才能删除。确定继续？', '删除入站', { type: 'warning' })
+    await request('/api/v1/inbounds/' + id, undefined, 'DELETE')
+    ElMessage.success('入站已删除')
+    await loadNodes()
+  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error instanceof Error ? error.message : '删除失败') }
+}
 async function createSubscription() {
   if (!subscriptionName.value.trim() || subscriptionBusy.value) return
   subscriptionBusy.value = true
