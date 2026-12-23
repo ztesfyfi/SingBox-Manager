@@ -26,3 +26,18 @@ func TestConflictsRespectsSocketOverlap(t *testing.T){
 	if got:=Conflicts("192.0.2.10",8443,"tcp",false,listeners);len(got)!=0{t.Fatalf("unexpected conflicts=%#v",got)}
 	if got:=Conflicts("2001:db8::20",8443,"tcp",false,[]Listener{{Protocol:"tcp",Address:"::",Port:8443}});len(got)!=1{t.Fatalf("IPv6 wildcard should conservatively conflict: %#v",got)}
 }
+
+func TestConflictsIgnoresOnlyVerifiedCoreUnitSockets(t *testing.T) {
+	listeners := []Listener{
+		{Protocol:"tcp", Address:"0.0.0.0", Port:443, Process:"sing-box", PID:10, Unit:"singbox-manager-core.service"},
+		{Protocol:"tcp", Address:"0.0.0.0", Port:443, Process:"sing-box", PID:11},
+	}
+	got := Conflicts("0.0.0.0",443,"tcp",false,listeners)
+	if len(got)!=1 || got[0].PID!=11 { t.Fatalf("conflicts=%#v; want unrelated PID 11 only",got) }
+}
+
+func TestBelongsToCoreUnitRequiresExactServicePath(t *testing.T) {
+	if !belongsToCoreUnit("0::/system.slice/singbox-manager-core.service\n") { t.Fatal("expected core service match") }
+	if belongsToCoreUnit("0::/system.slice/other-singbox-manager-core.service\n") { t.Fatal("must not match a similarly named unit") }
+	if belongsToCoreUnit("0::/system.slice/sing-box.service\n") { t.Fatal("must not match another sing-box service") }
+}
