@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/generator"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/portscan"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
@@ -46,7 +47,7 @@ func(a *nodeAPI)saveInbound(w http.ResponseWriter,r *http.Request){
 }
 func(a *nodeAPI)deleteInbound(w http.ResponseWriter,r *http.Request){id:=strings.TrimSpace(r.PathValue("id"));if id==""{writeJSON(w,400,map[string]string{"error":"id required"});return};if e:=a.repo.DeleteInbound(r.Context(),id);e!=nil{writeJSON(w,409,map[string]string{"error":e.Error()});return};writeJSON(w,200,map[string]bool{"deleted":true})}
 func(a *nodeAPI)listEntries(w http.ResponseWriter,r *http.Request){v,e:=a.repo.ListEntries(r.Context());if e!=nil{writeJSON(w,500,map[string]string{"error":"database error"});return};writeJSON(w,200,map[string]any{"items":v})}
-func(a *nodeAPI)saveEntry(w http.ResponseWriter,r *http.Request){var q entryRequest;if !decodeJSON(w,r,&q){return};v:=node.ClientEntry{ID:strings.TrimSpace(q.ID),InboundID:strings.TrimSpace(q.InboundID),Name:strings.TrimSpace(q.Name),EndpointHost:strings.TrimSpace(q.EndpointHost),EndpointPort:q.EndpointPort,Protocol:q.Protocol,Transport:q.Transport,Security:q.Security,TemplateID:q.TemplateID,Fingerprint:q.Fingerprint,Enabled:q.Enabled,SortOrder:q.SortOrder,CategoryTags:q.CategoryTags};if e:=a.repo.SaveEntry(r.Context(),v);e!=nil{writeJSON(w,400,map[string]string{"error":e.Error()});return};writeJSON(w,200,map[string]any{"saved":true,"id":v.ID})}
+func(a *nodeAPI)saveEntry(w http.ResponseWriter,r *http.Request){var q entryRequest;if !decodeJSON(w,r,&q){return};v:=node.ClientEntry{ID:strings.TrimSpace(q.ID),InboundID:strings.TrimSpace(q.InboundID),Name:strings.TrimSpace(q.Name),EndpointHost:strings.TrimSpace(q.EndpointHost),EndpointPort:q.EndpointPort,Protocol:q.Protocol,Transport:q.Transport,Security:q.Security,TemplateID:q.TemplateID,Enabled:q.Enabled,SortOrder:q.SortOrder,CategoryTags:q.CategoryTags};v.Fingerprint=generator.Fingerprint(v);if e:=a.repo.SaveEntry(r.Context(),v);e!=nil{writeJSON(w,400,map[string]string{"error":e.Error()});return};writeJSON(w,200,map[string]any{"saved":true,"id":v.ID})}
 func(a *nodeAPI)deleteEntry(w http.ResponseWriter,r *http.Request){id:=strings.TrimSpace(r.PathValue("id"));if id==""{writeJSON(w,400,map[string]string{"error":"id required"});return};if e:=a.repo.DeleteEntry(r.Context(),id);e!=nil{writeJSON(w,404,map[string]string{"error":"entry not found"});return};writeJSON(w,200,map[string]bool{"deleted":true})}
 
 func(a *nodeAPI)generateRealityCredentials(w http.ResponseWriter,r *http.Request){
