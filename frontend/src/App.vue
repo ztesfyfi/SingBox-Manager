@@ -35,6 +35,7 @@ interface InboundRecord {
   id: string
   name: string
   protocol: string
+  transport: string
   security: string
   listen_address: string
   listen_port: number
