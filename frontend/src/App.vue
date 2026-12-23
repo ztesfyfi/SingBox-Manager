@@ -49,6 +49,9 @@ interface EntryRecord {
   endpoint_port: number
   security: string
   enabled: boolean
+  fingerprint: string
+  sort_order: number
+  category_tags?: string[]
 }
 const subscriptions = ref<SubscriptionRecord[]>([])
 const subscriptionsLoading = ref(false)
@@ -65,6 +68,7 @@ const inboundBusy = ref(false)
 const inboundForm = ref({ name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' })
 const entryDialog = ref(false)
 const entryBusy = ref(false)
+const editingEntryId = ref('')
 const entryForm = ref({ inbound_id: '', name: '', endpoint_host: '', endpoint_port: 443 })
 const generatorSettings = ref({ enabled: true, global_limit: 30, reality_limit: 10, cdn_limit: 10, tls_limit: 10 })
 const managedPreview = ref<any>(null)
@@ -296,7 +300,13 @@ async function saveInbound() {
 }
 function openEntryDialog() {
   const first = inbounds.value.find(item => item.enabled)
+  editingEntryId.value = ''
   entryForm.value = { inbound_id: first?.id || '', name: '', endpoint_host: '', endpoint_port: 443 }
+  entryDialog.value = true
+}
+function editEntry(entry: EntryRecord) {
+  editingEntryId.value = entry.id
+  entryForm.value = { inbound_id: entry.inbound_id, name: entry.name, endpoint_host: entry.endpoint_host, endpoint_port: entry.endpoint_port }
   entryDialog.value = true
 }
 async function saveEntry() {
@@ -308,15 +318,36 @@ async function saveEntry() {
     return
   }
   entryBusy.value = true
-  const id = crypto.randomUUID()
+  const editing = Boolean(editingEntryId.value)
+  const previous = editing ? entries.value.find(item => item.id === editingEntryId.value) : undefined
+  if (editing && !previous) {
+    ElMessage.error('入口已不存在，请刷新列表')
+    entryBusy.value = false
+    return
+  }
+  const id = editingEntryId.value || crypto.randomUUID()
   let entryCreated = false
-  let credential: any
   try {
-    const fingerprint = crypto.randomUUID().replace(/-/g, '')
+    const fingerprint = previous?.fingerprint || crypto.randomUUID().replace(/-/g, '')
     const template_id = inbound.security === 'reality' ? 'vless-reality-tcp' : 'vless-tls-tcp'
-    await request('/api/v1/client-entries', { id, inbound_id: inbound.id, name: entryForm.value.name.trim(), endpoint_host: entryForm.value.endpoint_host.trim(), endpoint_port: Number(entryForm.value.endpoint_port), protocol: inbound.protocol, transport: inbound.transport, security: inbound.security, template_id, fingerprint, enabled: true, sort_order: entries.value.length })
-    entryCreated = true
-    credential = await request('/api/v1/client-entries/' + id + '/uuid', {})
+    await request('/api/v1/client-entries', { id, inbound_id: inbound.id, name: entryForm.value.name.trim(), endpoint_host: entryForm.value.endpoint_host.trim(), endpoint_port: Number(entryForm.value.endpoint_port), protocol: inbound.protocol, transport: inbound.transport, security: inbound.security, template_id, fingerprint, enabled: previous?.enabled ?? true, sort_order: previous?.sort_order ?? entries.value.length })
+    entryCreated = !editing
+    if (!editing) {
+      const credential = await request('/api/v1/client-entries/' + id + '/uuid', {})
+      entryDialog.value = false
+      editingEntryId.value = ''
+      await loadNodes()
+      try {
+        await ElMessageBox.alert('VLESS UUID：' + credential.uuid, '客户端凭据（仅显示本次）', { confirmButtonText: '我已保存' })
+      } catch {
+        // Closing the one-time credential dialog does not undo a successful create.
+      }
+    } else {
+      entryDialog.value = false
+      editingEntryId.value = ''
+      ElMessage.success('客户端入口已更新；运行中的核心不会因此重启')
+      await loadNodes()
+    }
   } catch (error) {
     if (entryCreated) {
       try {
@@ -327,19 +358,33 @@ async function saveEntry() {
         await loadNodes()
       }
     } else {
-      ElMessage.error(error instanceof Error ? error.message : '保存入口失败')
+      ElMessage.error(error instanceof Error ? error.message : (editing ? '更新入口失败' : '保存入口失败'))
     }
-    entryBusy.value = false
-    return
-  }
-  entryDialog.value = false
-  await loadNodes()
-  try {
-    await ElMessageBox.alert('VLESS UUID：' + credential.uuid, '客户端凭据（仅显示本次）', { confirmButtonText: '我已保存' })
-  } catch {
-    // Closing the one-time credential dialog must not delete a successfully created entry.
   } finally {
     entryBusy.value = false
+  }
+}
+async function toggleEntry(entry: EntryRecord) {
+  try {
+    await request('/api/v1/client-entries', {
+      id: entry.id,
+      inbound_id: entry.inbound_id,
+      name: entry.name,
+      endpoint_host: entry.endpoint_host,
+      endpoint_port: entry.endpoint_port,
+      protocol: inbounds.value.find(item => item.id === entry.inbound_id)?.protocol || 'vless',
+      transport: inbounds.value.find(item => item.id === entry.inbound_id)?.transport || 'tcp',
+      security: entry.security,
+      template_id: entry.security === 'reality' ? 'vless-reality-tcp' : 'vless-tls-tcp',
+      fingerprint: entry.fingerprint,
+      enabled: !entry.enabled,
+      sort_order: entry.sort_order,
+      category_tags: entry.category_tags || [],
+    })
+    ElMessage.success(entry.enabled ? '入口已停用，订阅将不再输出该节点' : '入口已启用，订阅将包含该节点')
+    await loadNodes()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '切换入口状态失败')
   }
 }
 async function deleteEntry(id: string) {
@@ -702,7 +747,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
               <el-table-column prop="endpoint_port" label="端口" width="90" />
               <el-table-column prop="security" label="安全层" width="100" />
               <el-table-column prop="inbound_id" label="关联入站" min-width="130" />
-              <el-table-column label="操作" width="90"><template #default="scope"><el-button link type="danger" @click="deleteEntry(scope.row.id)">删除</el-button></template></el-table-column>
+              <el-table-column label="操作" min-width="190" fixed="right"><template #default="scope"><el-button link type="primary" @click="editEntry(scope.row)">编辑</el-button><el-button link :type="scope.row.enabled ? 'warning' : 'success'" @click="toggleEntry(scope.row)">{{ scope.row.enabled ? '停用' : '启用' }}</el-button><el-button link type="danger" @click="deleteEntry(scope.row.id)">删除</el-button></template></el-table-column>
               <el-table-column label="状态" width="90"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
             </el-table>
             <p class="action-note">支持创建和删除 VLESS TCP REALITY/TLS 入站与客户端入口。配置变更后需预览并显式应用，才会影响运行中的 sing-box。</p>
@@ -732,7 +777,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
     </el-form>
     <template #footer><el-button @click="inboundDialog=false">取消</el-button><el-button type="primary" :loading="inboundBusy" :disabled="!inboundForm.name.trim()" @click="saveInbound">保存入站</el-button></template>
   </el-dialog>
-  <el-dialog v-model="entryDialog" title="新增客户端入口" width="min(560px, 94vw)" destroy-on-close>
+  <el-dialog v-model="entryDialog" :title="editingEntryId ? '编辑客户端入口' : '新增客户端入口'" width="min(560px, 94vw)" destroy-on-close>
     <el-form label-position="top">
       <el-form-item label="关联服务端入站"><el-select v-model="entryForm.inbound_id" style="width:100%"><el-option v-for="item in inbounds.filter(value => value.enabled)" :key="item.id" :label="item.name + ' · ' + item.security" :value="item.id" /></el-select></el-form-item>
       <el-form-item label="入口名称"><el-input v-model="entryForm.name" placeholder="例如：主域名入口" /></el-form-item>
@@ -740,6 +785,6 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
       <el-form-item label="客户端连接端口"><el-input-number v-model="entryForm.endpoint_port" :min="1" :max="65535" /></el-form-item>
       <el-alert type="info" :closable="false" title="保存后自动生成 VLESS UUID。UUID 只显示一次，请立即保存。" />
     </el-form>
-    <template #footer><el-button @click="entryDialog=false">取消</el-button><el-button type="primary" :loading="entryBusy" :disabled="!entryForm.inbound_id || !entryForm.name.trim() || !entryForm.endpoint_host.trim()" @click="saveEntry">创建入口并生成 UUID</el-button></template>
+    <template #footer><el-button @click="entryDialog=false">取消</el-button><el-button type="primary" :loading="entryBusy" :disabled="!entryForm.inbound_id || !entryForm.name.trim() || !entryForm.endpoint_host.trim()" @click="saveEntry">{{ editingEntryId ? '保存修改' : '创建入口并生成 UUID' }}</el-button></template>
   </el-dialog>
 </template>
