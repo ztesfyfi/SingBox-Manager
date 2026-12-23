@@ -253,22 +253,46 @@ function openInboundDialog() {
 }
 async function saveInbound() {
   if (inboundBusy.value) return
+  const form = inboundForm.value
+  if (!form.name.trim() || !form.listen_address.trim() || !Number.isInteger(Number(form.listen_port)) || Number(form.listen_port) < 1 || Number(form.listen_port) > 65535) {
+    ElMessage.error('请填写有效的入站名称、监听地址和端口')
+    return
+  }
+  if (form.security === 'reality' && (!form.handshake_server.trim() || !Number.isInteger(Number(form.handshake_port)) || Number(form.handshake_port) < 1 || Number(form.handshake_port) > 65535)) {
+    ElMessage.error('请填写有效的 REALITY 握手域名和端口')
+    return
+  }
+  if (form.security === 'tls' && (!form.certificate_pem.trim() || !form.private_key_pem.trim())) {
+    ElMessage.error('TLS 入站必须同时提供 PEM 证书和私钥，避免创建不可用入站')
+    return
+  }
   inboundBusy.value = true
+  const id = crypto.randomUUID()
+  let inboundCreated = false
   try {
-    const id = crypto.randomUUID()
-    await request('/api/v1/inbounds', { id, name: inboundForm.value.name.trim(), protocol: 'vless', transport: 'tcp', security: inboundForm.value.security, listen_address: inboundForm.value.listen_address.trim(), listen_port: Number(inboundForm.value.listen_port), enabled: inboundForm.value.enabled })
-    if (inboundForm.value.security === 'reality') {
-      await request('/api/v1/inbounds/' + id + '/reality/credentials', { handshake_server: inboundForm.value.handshake_server.trim(), handshake_port: Number(inboundForm.value.handshake_port) })
-    } else if (inboundForm.value.certificate_pem.trim() && inboundForm.value.private_key_pem.trim()) {
-      await request('/api/v1/inbounds/' + id + '/tls/certificate', { certificate_pem: inboundForm.value.certificate_pem, private_key_pem: inboundForm.value.private_key_pem })
+    await request('/api/v1/inbounds', { id, name: form.name.trim(), protocol: 'vless', transport: 'tcp', security: form.security, listen_address: form.listen_address.trim(), listen_port: Number(form.listen_port), enabled: form.enabled })
+    inboundCreated = true
+    if (form.security === 'reality') {
+      await request('/api/v1/inbounds/' + id + '/reality/credentials', { handshake_server: form.handshake_server.trim(), handshake_port: Number(form.handshake_port) })
     } else {
-      ElMessage.warning('入站已保存，但未配置 TLS 证书；请稍后补充证书。')
+      await request('/api/v1/inbounds/' + id + '/tls/certificate', { certificate_pem: form.certificate_pem, private_key_pem: form.private_key_pem })
     }
     inboundDialog.value = false
-    ElMessage.success('服务端入站已保存')
+    ElMessage.success('服务端入站及安全凭据已保存')
     await loadNodes()
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '保存入站失败') }
-  finally { inboundBusy.value = false }
+  } catch (error) {
+    if (inboundCreated) {
+      try {
+        await request('/api/v1/inbounds/' + id, undefined, 'DELETE')
+        ElMessage.error((error instanceof Error ? error.message : '凭据保存失败') + '；已自动清理未完成的入站')
+      } catch {
+        ElMessage.error((error instanceof Error ? error.message : '凭据保存失败') + '；自动清理失败，请刷新列表并删除该入站')
+        await loadNodes()
+      }
+    } else {
+      ElMessage.error(error instanceof Error ? error.message : '保存入站失败')
+    }
+  } finally { inboundBusy.value = false }
 }
 function openEntryDialog() {
   const first = inbounds.value.find(item => item.enabled)
@@ -279,18 +303,35 @@ async function saveEntry() {
   if (entryBusy.value) return
   const inbound = inbounds.value.find(item => item.id === entryForm.value.inbound_id)
   if (!inbound) { ElMessage.error('请先选择有效入站'); return }
+  if (!entryForm.value.name.trim() || !entryForm.value.endpoint_host.trim() || !Number.isInteger(Number(entryForm.value.endpoint_port)) || Number(entryForm.value.endpoint_port) < 1 || Number(entryForm.value.endpoint_port) > 65535) {
+    ElMessage.error('请填写有效的入口名称、连接域名/IP 和端口')
+    return
+  }
   entryBusy.value = true
+  const id = crypto.randomUUID()
+  let entryCreated = false
   try {
-    const id = crypto.randomUUID()
     const fingerprint = crypto.randomUUID().replace(/-/g, '')
     const template_id = inbound.security === 'reality' ? 'vless-reality-tcp' : 'vless-tls-tcp'
     await request('/api/v1/client-entries', { id, inbound_id: inbound.id, name: entryForm.value.name.trim(), endpoint_host: entryForm.value.endpoint_host.trim(), endpoint_port: Number(entryForm.value.endpoint_port), protocol: inbound.protocol, transport: inbound.transport, security: inbound.security, template_id, fingerprint, enabled: true, sort_order: entries.value.length })
+    entryCreated = true
     const credential = await request('/api/v1/client-entries/' + id + '/uuid', {})
     entryDialog.value = false
     await ElMessageBox.alert('VLESS UUID：' + credential.uuid, '客户端凭据（仅显示本次）', { confirmButtonText: '我已保存' })
     await loadNodes()
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '保存入口失败') }
-  finally { entryBusy.value = false }
+  } catch (error) {
+    if (entryCreated) {
+      try {
+        await request('/api/v1/client-entries/' + id, undefined, 'DELETE')
+        ElMessage.error((error instanceof Error ? error.message : 'UUID 生成失败') + '；已自动清理未完成的入口')
+      } catch {
+        ElMessage.error((error instanceof Error ? error.message : 'UUID 生成失败') + '；自动清理失败，请刷新列表并删除该入口')
+        await loadNodes()
+      }
+    } else {
+      ElMessage.error(error instanceof Error ? error.message : '保存入口失败')
+    }
+  } finally { entryBusy.value = false }
 }
 async function deleteEntry(id: string) {
   try {
