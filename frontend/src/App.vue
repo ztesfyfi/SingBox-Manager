@@ -505,29 +505,62 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
         <template v-else-if="activePage === 'nodes'">
           <div class="page-heading"><div><h1>节点管理</h1><p>查看真实服务端入站与客户端连接入口</p></div><el-button @click="loadNodes" :loading="nodesLoading">刷新</el-button></div>
           <el-card shadow="never" class="notice">
-            <template #header>服务端入站（{{ inbounds.length }}）</template>
+            <template #header><div class="card-heading"><span>服务端入站（{{ inbounds.length }}）</span><el-button type="primary" size="small" @click="openInboundDialog">新增入站</el-button></div></template>
             <el-table :data="inbounds" v-loading="nodesLoading" empty-text="尚未创建入站">
               <el-table-column prop="name" label="名称" min-width="130" />
               <el-table-column prop="protocol" label="协议" width="90" />
               <el-table-column prop="security" label="安全层" width="110" />
+              <el-table-column label="操作" width="90"><template #default="scope"><el-button link type="danger" @click="deleteInbound(scope.row.id)">删除</el-button></template></el-table-column>
               <el-table-column label="监听地址" min-width="180"><template #default="scope">{{ scope.row.listen_address }}:{{ scope.row.listen_port }}</template></el-table-column>
               <el-table-column label="状态" width="90"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
             </el-table>
           </el-card>
           <el-card shadow="never" class="notice">
-            <template #header>客户端入口（{{ entries.length }}）</template>
+            <template #header><div class="card-heading"><span>客户端入口（{{ entries.length }}）</span><el-button type="primary" size="small" :disabled="!inbounds.some(item => item.enabled)" @click="openEntryDialog">新增入口</el-button></div></template>
             <el-table :data="entries" v-loading="nodesLoading" empty-text="尚未创建客户端入口">
               <el-table-column prop="name" label="名称" min-width="130" />
               <el-table-column prop="endpoint_host" label="连接域名/IP" min-width="180" />
               <el-table-column prop="endpoint_port" label="端口" width="90" />
               <el-table-column prop="security" label="安全层" width="100" />
               <el-table-column prop="inbound_id" label="关联入站" min-width="130" />
+              <el-table-column label="操作" width="90"><template #default="scope"><el-button link type="danger" @click="deleteEntry(scope.row.id)">删除</el-button></template></el-table-column>
               <el-table-column label="状态" width="90"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
             </el-table>
-            <p class="action-note">当前页面提供只读列表。入站创建、REALITY 凭据、TLS 证书与入口生成通过后端安全 API 管理；前端编辑表单仍在开发中。</p>
+            <p class="action-note">支持创建和删除 VLESS TCP REALITY/TLS 入站与客户端入口。配置变更后需预览并显式应用，才会影响运行中的 sing-box。</p>
           </el-card>
         </template>
       </el-main>
     </el-container>
   </el-container>
+
+  <el-dialog v-model="inboundDialog" title="新增 VLESS 服务端入站" width="min(620px, 94vw)" destroy-on-close>
+    <el-form label-position="top">
+      <el-form-item label="入站名称"><el-input v-model="inboundForm.name" maxlength="64" placeholder="例如：VLESS-REALITY" /></el-form-item>
+      <el-form-item label="安全层"><el-radio-group v-model="inboundForm.security"><el-radio-button value="reality">REALITY</el-radio-button><el-radio-button value="tls">TLS</el-radio-button></el-radio-group></el-form-item>
+      <el-row :gutter="12">
+        <el-col :span="14"><el-form-item label="监听 IP"><el-input v-model="inboundForm.listen_address" /></el-form-item></el-col>
+        <el-col :span="10"><el-form-item label="监听端口"><el-input-number v-model="inboundForm.listen_port" :min="1" :max="65535" style="width:100%" /></el-form-item></el-col>
+      </el-row>
+      <template v-if="inboundForm.security === 'reality'">
+        <el-form-item label="REALITY 握手域名"><el-input v-model="inboundForm.handshake_server" placeholder="例如：www.microsoft.com" /></el-form-item>
+        <el-form-item label="握手端口"><el-input-number v-model="inboundForm.handshake_port" :min="1" :max="65535" /></el-form-item>
+      </template>
+      <template v-else>
+        <el-form-item label="证书 PEM"><el-input v-model="inboundForm.certificate_pem" type="textarea" :rows="4" placeholder="-----BEGIN CERTIFICATE-----" /></el-form-item>
+        <el-form-item label="私钥 PEM"><el-input v-model="inboundForm.private_key_pem" type="textarea" :rows="4" placeholder="-----BEGIN PRIVATE KEY-----" /></el-form-item>
+      </template>
+      <el-form-item><el-checkbox v-model="inboundForm.enabled">启用入站（保存时检查系统端口冲突）</el-checkbox></el-form-item>
+    </el-form>
+    <template #footer><el-button @click="inboundDialog=false">取消</el-button><el-button type="primary" :loading="inboundBusy" :disabled="!inboundForm.name.trim()" @click="saveInbound">保存入站</el-button></template>
+  </el-dialog>
+  <el-dialog v-model="entryDialog" title="新增客户端入口" width="min(560px, 94vw)" destroy-on-close>
+    <el-form label-position="top">
+      <el-form-item label="关联服务端入站"><el-select v-model="entryForm.inbound_id" style="width:100%"><el-option v-for="item in inbounds.filter(value => value.enabled)" :key="item.id" :label="item.name + ' · ' + item.security" :value="item.id" /></el-select></el-form-item>
+      <el-form-item label="入口名称"><el-input v-model="entryForm.name" placeholder="例如：主域名入口" /></el-form-item>
+      <el-form-item label="客户端连接域名/IP"><el-input v-model="entryForm.endpoint_host" placeholder="例如：proxy.example.com" /></el-form-item>
+      <el-form-item label="客户端连接端口"><el-input-number v-model="entryForm.endpoint_port" :min="1" :max="65535" /></el-form-item>
+      <el-alert type="info" :closable="false" title="保存后自动生成 VLESS UUID。UUID 只显示一次，请立即保存。" />
+    </el-form>
+    <template #footer><el-button @click="entryDialog=false">取消</el-button><el-button type="primary" :loading="entryBusy" :disabled="!entryForm.inbound_id || !entryForm.name.trim() || !entryForm.endpoint_host.trim()" @click="saveEntry">创建入口并生成 UUID</el-button></template>
+  </el-dialog>
 </template>
