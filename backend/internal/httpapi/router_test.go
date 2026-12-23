@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/generator"
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/store"
 )
 
@@ -164,6 +166,15 @@ func TestNodeManagementRoutesRequireAuthAndPersist(t *testing.T) {
 	if inbound.Code!=http.StatusOK { t.Fatalf("save inbound status=%d body=%s",inbound.Code,inbound.Body.String()) }
 	entry:=perform(handler,http.MethodPost,"/api/v1/client-entries",`{"id":"entry-1","inbound_id":"in-1","name":"US Entry","endpoint_host":"edge.example.com","endpoint_port":443,"protocol":"vless","transport":"tcp","security":"reality","template_id":"vless-reality-tcp","fingerprint":"fp-entry-1","enabled":true}`,cookie)
 	if entry.Code!=http.StatusOK { t.Fatalf("save entry status=%d body=%s",entry.Code,entry.Body.String()) }
+	repository:=node.NewRepository(db)
+	stored,err:=repository.ListEntries(context.Background())
+	if err!=nil||len(stored)!=1 { t.Fatalf("list stored entries: items=%d err=%v",len(stored),err) }
+	if want:=generator.Fingerprint(stored[0]);stored[0].Fingerprint!=want { t.Fatalf("server fingerprint=%q want %q",stored[0].Fingerprint,want) }
+	updated:=perform(handler,http.MethodPost,"/api/v1/client-entries",`{"id":"entry-1","inbound_id":"in-1","name":"US Entry","endpoint_host":"edge2.example.com","endpoint_port":443,"protocol":"vless","transport":"tcp","security":"reality","template_id":"vless-reality-tcp","fingerprint":"client-controlled-value","enabled":true}`,cookie)
+	if updated.Code!=http.StatusOK { t.Fatalf("update entry status=%d body=%s",updated.Code,updated.Body.String()) }
+	stored,err=repository.ListEntries(context.Background())
+	if err!=nil||len(stored)!=1 { t.Fatalf("list updated entries: items=%d err=%v",len(stored),err) }
+	if want:=generator.Fingerprint(stored[0]);stored[0].Fingerprint!=want||stored[0].EndpointHost!="edge2.example.com" { t.Fatalf("updated entry fingerprint=%q want %q host=%q",stored[0].Fingerprint,want,stored[0].EndpointHost) }
 	list:=perform(handler,http.MethodGet,"/api/v1/client-entries","",cookie)
 	if list.Code!=http.StatusOK || !strings.Contains(list.Body.String(),"US Entry") { t.Fatalf("list entries status=%d body=%s",list.Code,list.Body.String()) }
 	del:=perform(handler,http.MethodDelete,"/api/v1/inbounds/in-1","",cookie)
