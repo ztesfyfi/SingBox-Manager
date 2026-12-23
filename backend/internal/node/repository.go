@@ -74,6 +74,14 @@ func (r *Repository) ListEntries(ctx context.Context) ([]ClientEntry,error) {
 
 func (r *Repository) SaveEntry(ctx context.Context,v ClientEntry) error {
 	tx,err:=r.DB.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+	// Existing entries remain bound to their original inbound. Moving one can
+	// silently change protocol/security semantics while retaining its UUID.
+	var originalInboundID string
+	lookupErr := tx.QueryRowContext(ctx,"SELECT inbound_id FROM client_entries WHERE id=?",v.ID).Scan(&originalInboundID)
+	if lookupErr == nil && originalInboundID != v.InboundID {
+		return fmt.Errorf("client entry cannot be moved to a different inbound; create a new entry instead")
+	}
+	if lookupErr != nil && lookupErr != sql.ErrNoRows { return lookupErr }
 	var in Inbound;var port,enabled,ipv6 int
 	err=tx.QueryRowContext(ctx,`SELECT id,name,protocol,transport,security,listen_address,listen_port,enabled,config_version,ipv6_only FROM inbounds WHERE id=?`,v.InboundID).Scan(&in.ID,&in.Name,&in.Protocol,&in.Transport,&in.Security,&in.ListenAddress,&port,&enabled,&in.ConfigVersion,&ipv6)
 	if err!=nil{return err};in.ListenPort=uint16(port);in.Enabled=enabled==1;in.IPv6Only=ipv6==1
