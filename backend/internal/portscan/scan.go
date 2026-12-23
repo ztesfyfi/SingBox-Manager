@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -17,6 +19,7 @@ type Listener struct {
 	Port uint16 `json:"port"`
 	Process string `json:"process,omitempty"`
 	PID int `json:"pid,omitempty"`
+	Unit string `json:"unit,omitempty"`
 }
 
 func Scan(ctx context.Context)([]Listener,error){
@@ -24,7 +27,15 @@ func Scan(ctx context.Context)([]Listener,error){
 	c,cancel:=context.WithTimeout(ctx,4*time.Second);defer cancel()
 	out,err:=exec.CommandContext(c,ss,"-H","-lntup").CombinedOutput()
 	if err!=nil{return nil,fmt.Errorf("scan system listeners: %w: %s",err,strings.TrimSpace(string(out)))}
-	return Parse(string(out))
+	listeners, err := Parse(string(out))
+	if err != nil { return nil, err }
+	for i := range listeners {
+		if listeners[i].PID <= 0 { continue }
+		if data, readErr := os.ReadFile(filepath.Join("/proc", strconv.Itoa(listeners[i].PID), "cgroup")); readErr == nil && belongsToCoreUnit(string(data)) {
+			listeners[i].Unit = "singbox-manager-core.service"
+		}
+	}
+	return listeners, nil
 }
 
 func Parse(output string)([]Listener,error){
@@ -57,6 +68,9 @@ func Conflicts(address string,port uint16,transport string,ipv6Only bool,listene
 	conflicts:=make([]Listener,0)
 	for _,existing:=range listeners{
 		if candidate.port!=existing.Port||candidate.transport!=existing.Protocol{continue}
+		// Only exclude sockets whose PID is proven to belong to our dedicated unit.
+		// A process name such as "sing-box" alone is never sufficient.
+		if existing.Unit == "singbox-manager-core.service" { continue }
 		if overlap(candidate,listenerAddress{address:existing.Address,port:existing.Port,transport:existing.Protocol}){conflicts=append(conflicts,existing)}
 	}
 	return conflicts
@@ -70,5 +84,17 @@ func overlap(a,b listenerAddress)bool{
 	if aa.Is6()&&bb.Is6(){if aa.IsUnspecified()||bb.IsUnspecified(){return true};return false}
 	if aa.Is6()&&aa.IsUnspecified()&&!a.ipv6Only{return true}
 	if bb.Is6()&&bb.IsUnspecified(){return true}
+	return false
+}
+
+func belongsToCoreUnit(cgroup string) bool {
+	for _, line := range strings.Split(cgroup, "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 { continue }
+		path := strings.TrimSuffix(parts[2], "/")
+		if path == "/system.slice/singbox-manager-core.service" || strings.HasSuffix(path, "/system.slice/singbox-manager-core.service") {
+			return true
+		}
+	}
 	return false
 }
