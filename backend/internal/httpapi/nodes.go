@@ -156,6 +156,27 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"applied":false,"error":err.Error()})
 		return
 	}
+	// Recheck the live socket table immediately before applying. The scanner
+	// excludes only sockets proven by /proc/<pid>/cgroup to belong to our
+	// dedicated core unit; all unrelated listeners remain hard conflicts.
+	inboundsForPorts, scanErr := a.repo.ListInbounds(r.Context())
+	if scanErr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error":"unable to load managed inbounds for final port validation"})
+		return
+	}
+	listeners, scanErr := a.scanListeners(r.Context())
+	if scanErr != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"system listener scan unavailable; refusing to apply configuration"})
+		return
+	}
+	for _, inbound := range inboundsForPorts {
+		if !inbound.Enabled { continue }
+		conflicts := portscan.Conflicts(inbound.ListenAddress, inbound.ListenPort, inbound.Transport, inbound.IPv6Only, listeners)
+		if len(conflicts) > 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{"error":"managed inbound listener conflicts with an active system socket; configuration was not applied","inbound_id":inbound.ID,"conflicts":conflicts})
+			return
+		}
+	}
 	candidateSum := sha256.Sum256(candidate)
 	if hex.EncodeToString(candidateSum[:]) != q.ExpectedCandidateSHA256 {
 		writeJSON(w, http.StatusConflict, map[string]string{"error":"managed data changed after preview; preview again before applying"})
