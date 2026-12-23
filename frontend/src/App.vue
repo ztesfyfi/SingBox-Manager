@@ -67,6 +67,8 @@ const entryDialog = ref(false)
 const entryBusy = ref(false)
 const entryForm = ref({ inbound_id: '', name: '', endpoint_host: '', endpoint_port: 443 })
 const generatorSettings = ref({ enabled: true, global_limit: 30, reality_limit: 10, cdn_limit: 10, tls_limit: 10 })
+const managedPreview = ref<any>(null)
+const managedBusy = ref(false)
 const generatorCandidate = ref({ inbound_id: '', name: '', endpoint_host: '', endpoint_port: 443, priority: 100 })
 const generatorPlan = ref<any>(null)
 const generatorBusy = ref(false)
@@ -182,6 +184,28 @@ function handlePageSelect(index: string) {
 
 
 
+
+async function previewManagedConfig() {
+  managedBusy.value = true
+  try {
+    managedPreview.value = await request('/api/v1/sing-box/managed/preview', {})
+    ElMessage.success('配置候选已通过 sing-box 校验')
+  } catch (error) { managedPreview.value = null; ElMessage.error(error instanceof Error ? error.message : '配置预览失败') }
+  finally { managedBusy.value = false }
+}
+async function applyManagedConfig() {
+  const preview = managedPreview.value
+  if (!preview?.apply_ready || !preview?.active_config_sha256 || !preview?.config_sha256) return
+  try {
+    await ElMessageBox.confirm('这将原子替换专用 sing-box 配置并重启 singbox-manager-core.service。不会操作 Hiddify。确认应用？', '应用 sing-box 配置', { type: 'warning', confirmButtonText: '确认应用' })
+    managedBusy.value = true
+    const result = await request('/api/v1/sing-box/managed/apply', { expected_active_sha256: preview.active_config_sha256, expected_candidate_sha256: preview.config_sha256 })
+    ElMessage.success(result.applied ? '配置已应用，核心服务健康检查通过' : '配置未应用')
+    managedPreview.value = null
+    await refreshMetrics()
+  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error instanceof Error ? error.message : '配置应用失败') }
+  finally { managedBusy.value = false }
+}
 async function loadGenerator() {
   try {
     const result = await request('/api/v1/entry-generator/settings')
@@ -599,7 +623,16 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
           </el-card>
         </template>
         <template v-else-if="activePage === 'nodes'">
-          <div class="page-heading"><div><h1>节点管理</h1><p>查看真实服务端入站与客户端连接入口</p></div><el-button @click="loadNodes" :loading="nodesLoading">刷新</el-button></div>
+          <div class="page-heading"><div><h1>节点管理</h1><p>查看真实服务端入站与客户端连接入口</p></div><div class="action-row"><el-button @click="loadNodes" :loading="nodesLoading">刷新</el-button><el-button type="primary" @click="previewManagedConfig" :loading="managedBusy">预览运行配置</el-button></div></div>
+          <el-card v-if="managedPreview" shadow="never" class="notice">
+            <template #header>sing-box 配置预览</template>
+            <el-alert :type="managedPreview.valid ? 'success' : 'error'" :closable="false" :title="managedPreview.valid ? '候选配置通过 sing-box 校验' : '配置校验未通过'" />
+            <p>入站：{{ managedPreview.inbound_count }} · 客户端：{{ managedPreview.client_count }} · 配置大小：{{ managedPreview.config_bytes }} bytes</p>
+            <p class="action-note">候选 SHA-256：{{ managedPreview.config_sha256 }}</p>
+            <p class="action-note">当前配置 SHA-256：{{ managedPreview.active_config_sha256 || '未检测到可替换的初始配置文件' }}</p>
+            <el-button type="primary" :disabled="!managedPreview.apply_ready || !managedPreview.valid" :loading="managedBusy" @click="applyManagedConfig">确认应用并重启专用核心</el-button>
+            <p class="action-note">应用前再次比对预览摘要；事务执行校验、备份、原子替换、健康检查，失败自动回滚。</p>
+          </el-card>
           <el-card shadow="never" class="notice">
             <template #header><div class="card-heading"><span>服务端入站（{{ inbounds.length }}）</span><el-button type="primary" size="small" @click="openInboundDialog">新增入站</el-button></div></template>
             <el-table :data="inbounds" v-loading="nodesLoading" empty-text="尚未创建入站">
