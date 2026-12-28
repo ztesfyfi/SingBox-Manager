@@ -11,6 +11,8 @@ SupplementaryGroups=singbox-core
 Environment=SINGBOX_MANAGER_LISTEN=127.0.0.1:8080
 Environment=SINGBOX_MANAGER_DATA=/var/lib/singbox-manager
 Environment=SINGBOX_MANAGER_CORE_CONFIG=/etc/singbox-manager/sing-box.json
+# Trust only the local reverse proxy; adjust if the proxy runs on another trusted address.
+Environment=SINGBOX_MANAGER_TRUSTED_PROXIES=127.0.0.1/32,::1/128
 ExecStart=/usr/local/bin/singbox-manager
 Restart=on-failure
 RestartSec=3
