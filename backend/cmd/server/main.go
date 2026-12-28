@@ -18,9 +18,14 @@ import (
 
 func main() {
 	cfg := config.Load()
+	_, keyStatErr := os.Stat(cfg.MasterKeyPath)
 	masterKey, err := secretbox.LoadOrCreateKey(cfg.MasterKeyPath)
 	if err != nil {
 		log.Fatalf("load master encryption key (refusing to start): %v", err)
+	}
+	log.Printf("SingBox-Manager config: listen=%s database=%s master_key=%s", cfg.ListenAddr, cfg.DatabasePath, cfg.MasterKeyPath)
+	if errors.Is(keyStatErr, os.ErrNotExist) {
+		log.Printf("SECURITY WARNING: a new master.key was created at %s; immediately make an offline secure backup. Losing this key makes stored credentials unrecoverable.", cfg.MasterKeyPath)
 	}
 
 	db, err := store.Open(cfg.DatabasePath)
