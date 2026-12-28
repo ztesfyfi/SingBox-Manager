@@ -44,7 +44,26 @@ func (r *Repository) GetInbound(ctx context.Context, id string) (Inbound,error) 
 }
 
 func (r *Repository) SaveInbound(ctx context.Context, v Inbound) error {
+	return r.saveInbound(ctx, v, nil)
+}
+
+func (r *Repository) SaveInboundVersioned(ctx context.Context, v Inbound, expectedVersion int64) error {
+	if expectedVersion < 0 { return fmt.Errorf("expected config version cannot be negative") }
+	return r.saveInbound(ctx, v, &expectedVersion)
+}
+
+func (r *Repository) saveInbound(ctx context.Context, v Inbound, expectedVersion *int64) error {
 	tx,err:=r.DB.BeginTx(ctx,nil); if err!=nil{return err}; defer tx.Rollback()
+	var currentVersion int64
+	var currentProtocol, currentTransport, currentSecurity string
+	lookupErr := tx.QueryRowContext(ctx, `SELECT config_version,protocol,transport,security FROM inbounds WHERE id=?`, v.ID).Scan(&currentVersion,&currentProtocol,&currentTransport,&currentSecurity)
+	if lookupErr == nil {
+		if expectedVersion != nil && *expectedVersion != currentVersion { return fmt.Errorf("inbound changed since it was loaded; refresh and retry") }
+		if currentProtocol != v.Protocol || currentTransport != v.Transport || currentSecurity != v.Security {
+			return fmt.Errorf("inbound protocol, transport and security are immutable; create a new inbound instead")
+		}
+	} else if lookupErr != sql.ErrNoRows { return lookupErr
+	} else if expectedVersion != nil && *expectedVersion != 0 { return fmt.Errorf("inbound no longer exists; refresh and retry") }
 	rows,err:=tx.QueryContext(ctx,`SELECT id,name,protocol,transport,security,listen_address,listen_port,enabled,config_version,ipv6_only FROM inbounds WHERE id<>?`,v.ID)
 	if err!=nil{return err}
 	existing:=make([]Inbound,0)
