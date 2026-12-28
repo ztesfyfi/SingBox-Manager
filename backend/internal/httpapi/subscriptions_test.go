@@ -74,3 +74,19 @@ func mustSubscriptionID(t *testing.T,raw []byte) string {
 	if v.Subscription.ID==""{t.Fatal("subscription ID missing")}
 	return v.Subscription.ID
 }
+
+func TestSubscriptionRateLimitPersistsAcrossAPIInstances(t *testing.T) {
+	db := testDB(t)
+	first := newSubscriptionAPI(db, nil, nil)
+	now := time.Now().UTC()
+	for i := 0; i < 30; i++ {
+		allowed, err := first.allowRequest(context.Background(), "test-token", now)
+		if err != nil || !allowed { t.Fatalf("request %d allowed=%v err=%v", i+1, allowed, err) }
+	}
+	second := newSubscriptionAPI(db, nil, nil)
+	allowed, err := second.allowRequest(context.Background(), "test-token", now.Add(time.Second))
+	if err != nil { t.Fatal(err) }
+	if allowed { t.Fatal("31st request from a new API instance should be rate limited") }
+	allowed, err = second.allowRequest(context.Background(), "test-token", now.Add(61*time.Second))
+	if err != nil || !allowed { t.Fatalf("request after window allowed=%v err=%v", allowed, err) }
+}
