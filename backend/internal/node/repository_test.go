@@ -135,3 +135,35 @@ func TestSaveInboundVersionedRejectsStaleAndImmutableChanges(t *testing.T) {
 	changedSecurity.Security = "tls"
 	if err := repo.SaveInboundVersioned(ctx, changedSecurity, updated.ConfigVersion); err == nil { t.Fatal("expected immutable security change rejection") }
 }
+
+func TestSaveGeneratedBatchConcurrentWritersCannotExceedQuotas(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(t.TempDir()+"/generated-concurrent.db")
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	repo := node.NewRepositoryWithKey(db, []byte("0123456789abcdef0123456789abcdef"))
+	in := testInbound("tls-concurrent", "127.0.0.1", 18448)
+	in.Security = "tls"
+	if err := repo.SaveInbound(ctx, in); err != nil { t.Fatal(err) }
+	limits := node.EntryLimits{Global: 1, Reality: 10, CDN: 10, TLS: 1}
+	makeBatch := func(id, host, uuid string) ([]node.ClientEntry, []string) {
+		return []node.ClientEntry{{ID:id, InboundID:in.ID, Name:id, EndpointHost:host, EndpointPort:443, Protocol:"vless", Transport:"tcp", Security:"tls", TemplateID:"vless-tls-tcp", Fingerprint:"fp-"+id, Enabled:true}}, []string{uuid}
+	}
+	entriesA, uuidsA := makeBatch("concurrent-a", "a.example.com", "11111111-1111-4111-8111-111111111111")
+	entriesB, uuidsB := makeBatch("concurrent-b", "b.example.com", "22222222-2222-4222-8222-222222222222")
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	go func() { <-start; errs <- repo.SaveGeneratedBatch(ctx, entriesA, uuidsA, limits) }()
+	go func() { <-start; errs <- repo.SaveGeneratedBatch(ctx, entriesB, uuidsB, limits) }()
+	close(start)
+	errA, errB := <-errs, <-errs
+	successes, failures := 0, 0
+	for _, result := range []error{errA, errB} { if result == nil { successes++ } else { failures++ } }
+	if successes != 1 || failures != 1 { t.Fatalf("concurrent quota writes: successes=%d failures=%d errors=(%v, %v)", successes, failures, errA, errB) }
+	items, err := repo.ListEntries(ctx)
+	if err != nil { t.Fatal(err) }
+	if len(items) != 1 { t.Fatalf("stored entries=%d, quota permits exactly one", len(items)) }
+	var secrets int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM client_entry_secrets").Scan(&secrets); err != nil { t.Fatal(err) }
+	if secrets != 1 { t.Fatalf("secret rows=%d, want one atomic entry+secret pair", secrets) }
+}
