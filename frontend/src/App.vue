@@ -553,6 +553,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
       <div class="auth-brand">SingBox<span>Manager</span></div>
       <h1>{{ view === 'setup' ? '初始化管理员' : '管理员登录' }}</h1>
       <p class="auth-desc">{{ view === 'setup' ? '首次使用，请创建唯一的管理员账户。' : '登录以管理你的 sing-box 服务器。' }}</p>
+      <el-alert type="warning" :closable="false" show-icon title="主密钥备份提醒" description="服务首次启动会创建 master.key。请立即将该文件离线安全备份，并与数据库备份成套保存；密钥丢失后，已保存的 REALITY/TLS 凭据无法恢复。" />
       <el-form label-position="top" @submit.prevent="submitAuth">
         <el-form-item label="用户名">
           <el-input v-model="username" autocomplete="username" placeholder="3-32 位字母、数字、_ 或 -" />
@@ -783,6 +784,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
   </el-container>
 
   <el-dialog v-model="inboundDialog" :title="editingInboundId ? '编辑 VLESS 服务端入站' : '新增 VLESS 服务端入站'" width="min(620px, 94vw)" destroy-on-close>
+    <el-alert type="warning" :closable="false" show-icon title="凭据操作前请确认主密钥已备份" description="master.key 用于加密保存 REALITY/TLS 凭据。请先确认它已离线备份；不要只备份数据库，也不要把密钥提交到 Git 或放入公开网盘。" />
     <el-form label-position="top">
       <el-form-item label="入站名称"><el-input v-model="inboundForm.name" maxlength="64" placeholder="例如：VLESS-REALITY" /></el-form-item>
       <el-form-item label="安全层"><el-radio-group v-model="inboundForm.security" :disabled="Boolean(editingInboundId)"><el-radio-button value="reality">REALITY</el-radio-button><el-radio-button value="tls">TLS</el-radio-button></el-radio-group></el-form-item>
