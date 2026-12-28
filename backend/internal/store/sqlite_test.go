@@ -11,7 +11,7 @@ func TestOpenAppliesInboundEntryAndSecretMigrations(t *testing.T) {
 	if err != nil { t.Fatalf("Open() error = %v", err) }
 	defer db.Close()
 
-	for _, table := range []string{"inbounds", "client_entries", "inbound_secrets", "client_entry_secrets", "subscriptions", "login_failures"} {
+	for _, table := range []string{"inbounds", "client_entries", "inbound_secrets", "client_entry_secrets", "subscriptions", "login_failures", "subscription_rate_limits"} {
 		var name string
 		if err := db.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&name); err != nil {
 			t.Fatalf("table %q missing: %v", table, err)
