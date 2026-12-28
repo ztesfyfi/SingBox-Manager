@@ -256,7 +256,7 @@ async function applyGeneratorPlan() {
 }
 function openInboundDialog() {
   editingInboundId.value = ''
-  inboundForm.value = { config_version: 0, name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' }
+  inboundForm.value = { config_version: 0, name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, ipv6_only: false, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' }
   inboundDialog.value = true
 }
 function editInbound(inbound: InboundRecord) {
