@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strings"
-	"sync"
+	"context"
 	"time"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/mihomo"
@@ -19,14 +19,12 @@ type subscriptionAPI struct {
 	store *subscription.Store
 	repo *node.Repository
 	manager *singbox.Manager
-	mu sync.Mutex
-	rates map[string]rateWindow
+	db *sql.DB
 }
 
-type rateWindow struct { start time.Time; count int }
 
 func newSubscriptionAPI(db *sql.DB,repo *node.Repository,manager *singbox.Manager)*subscriptionAPI{
-	return &subscriptionAPI{store:subscription.NewStore(db),repo:repo,manager:manager,rates:make(map[string]rateWindow)}
+	return &subscriptionAPI{store:subscription.NewStore(db),repo:repo,manager:manager,db:db}
 }
 
 type createSubscriptionRequest struct {
@@ -62,14 +60,19 @@ func(a *subscriptionAPI) revoke(w http.ResponseWriter,r *http.Request){
 	writeJSON(w,http.StatusOK,map[string]bool{"revoked":true})
 }
 
-func(a *subscriptionAPI) allowRequest(token string,now time.Time)bool{
+func(a *subscriptionAPI) allowRequest(ctx context.Context,token string,now time.Time)(bool,error){
 	sum:=sha256.Sum256([]byte(token));key:=hex.EncodeToString(sum[:])
-	a.mu.Lock();defer a.mu.Unlock()
-	window:=a.rates[key]
-	if window.start.IsZero()||now.Sub(window.start)>=time.Minute{window=rateWindow{start:now}}
-	if window.count>=30{a.rates[key]=window;return false}
-	window.count++;a.rates[key]=window
-	return true
+	nowText:=now.UTC().Format(time.RFC3339Nano);cutoff:=now.Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	var count int
+	err:=a.db.QueryRowContext(ctx,`
+		INSERT INTO subscription_rate_limits(token_hash,window_start,request_count) VALUES(?,?,1)
+		ON CONFLICT(token_hash) DO UPDATE SET
+			window_start=CASE WHEN julianday(subscription_rate_limits.window_start)<=julianday(?) THEN excluded.window_start ELSE subscription_rate_limits.window_start END,
+			request_count=CASE WHEN julianday(subscription_rate_limits.window_start)<=julianday(?) THEN 1 ELSE subscription_rate_limits.request_count+1 END
+		RETURNING request_count
+	`,key,nowText,cutoff,cutoff).Scan(&count)
+	if err!=nil{return false,err}
+	return count<=30,nil
 }
 
 func(a *subscriptionAPI) serve(w http.ResponseWriter,r *http.Request){
@@ -77,7 +80,9 @@ func(a *subscriptionAPI) serve(w http.ResponseWriter,r *http.Request){
 	if token==""{http.NotFound(w,r);return}
 	record,err:=a.store.LookupToken(r.Context(),token)
 	if err!=nil{http.NotFound(w,r);return}
-	if !a.allowRequest(token,time.Now()){writeJSON(w,http.StatusTooManyRequests,map[string]string{"error":"subscription rate limit exceeded"});return}
+	allowed,rateErr:=a.allowRequest(r.Context(),token,time.Now())
+	if rateErr!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"subscription rate limiter unavailable"});return}
+	if !allowed{writeJSON(w,http.StatusTooManyRequests,map[string]string{"error":"subscription rate limit exceeded"});return}
 	var payload []byte
 	contentType:="text/plain; charset=utf-8"
 	filename:="subscription.txt"
