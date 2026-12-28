@@ -52,6 +52,10 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateLoginFailuresV5(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -150,5 +154,23 @@ func migrateSubscriptionsV4(db *sql.DB) error {
 		if _,err:=tx.Exec(statement);err!=nil{_ = tx.Rollback();return fmt.Errorf("apply migration 4: %w",err)}
 	}
 	if err:=tx.Commit();err!=nil{return fmt.Errorf("commit migration 4: %w",err)}
+	return nil
+}
+
+func migrateLoginFailuresV5(db *sql.DB) error {
+	applied, err := migrationApplied(db, 5)
+	if err != nil { return fmt.Errorf("check migration 5: %w", err) }
+	if applied { return nil }
+	tx, err := db.Begin()
+	if err != nil { return fmt.Errorf("begin migration 5: %w", err) }
+	statements := []string{
+		`CREATE TABLE login_failures (ip TEXT PRIMARY KEY, failure_count INTEGER NOT NULL CHECK(failure_count >= 0), window_until DATETIME NOT NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE INDEX idx_login_failures_window_until ON login_failures(window_until)`,
+		`INSERT INTO schema_migrations(version) VALUES (5)`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 5: %w", err) }
+	}
+	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 5: %w", err) }
 	return nil
 }
