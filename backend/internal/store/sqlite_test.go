@@ -19,10 +19,11 @@ func TestOpenAppliesInboundEntryAndSecretMigrations(t *testing.T) {
 	}
 	var version int
 	if err := db.QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil { t.Fatal(err) }
-	if version != 5 { t.Fatalf("schema version = %d, want 5", version) }
+	if version != 6 { t.Fatalf("schema version = %d, want 6", version) }
 	var columnCount int
 	if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('inbounds') WHERE name='ipv6_only'").Scan(&columnCount); err != nil { t.Fatal(err) }
 	if columnCount != 1 { t.Fatal("ipv6_only column missing") }
+	for _, column := range []string{"ip", "result", "resource_type", "resource_id"} { var n int; if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('audit_logs') WHERE name=?", column).Scan(&n); err != nil || n != 1 { t.Fatalf("audit_logs.%s missing: count=%d err=%v", column, n, err) } }
 }
 
 func TestInboundEntryForeignKeyPreventsOrphanEntry(t *testing.T) {
