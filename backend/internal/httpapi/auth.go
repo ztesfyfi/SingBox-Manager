@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -85,7 +86,7 @@ func (a *authAPI) setup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "管理员已初始化"})
 		return
 	}
-	_ = a.audit(r, req.Username, "admin.initialize")
+	_ = a.audit(r, req.Username, "admin.initialize", "success", "admin", req.Username)
 	writeJSON(w, http.StatusCreated, map[string]bool{"initialized": true})
 }
 
@@ -97,6 +98,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if locked {
+		_ = a.audit(r, "anonymous", "auth.login", "rate_limited", "client_ip", ip)
 		w.Header().Set("Retry-After", "900")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "登录尝试过多，请 15 分钟后再试"})
 		return
@@ -119,6 +121,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "登录限速存储暂不可用"})
 			return
 		}
+		_ = a.audit(r, "anonymous", "auth.login", "failure", "admin", strings.TrimSpace(req.Username))
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
 		return
 	}
@@ -144,7 +147,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, r, raw, expires)
-	_ = a.audit(r, req.Username, "auth.login")
+	_ = a.audit(r, req.Username, "auth.login", "success", "admin", fmt.Sprint(id))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
 		"username":      req.Username,
@@ -221,8 +224,8 @@ func (a *authAPI) clearFailures(ctx context.Context, ip string) error {
 	return err
 }
 
-func (a *authAPI) audit(r *http.Request, actor, action string) error {
-	_, err := a.db.ExecContext(r.Context(), "INSERT INTO audit_logs(actor,action) VALUES(?,?)", actor, action)
+func (a *authAPI) audit(r *http.Request, actor, action, result, resourceType, resourceID string) error {
+	_, err := a.db.ExecContext(r.Context(), `INSERT INTO audit_logs(actor, action, ip, result, resource_type, resource_id) VALUES(?,?,?,?,?,?)`, actor, action, clientIP(r), result, resourceType, resourceID)
 	return err
 }
 
