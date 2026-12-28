@@ -790,6 +790,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
         <el-col :span="14"><el-form-item label="监听 IP"><el-input v-model="inboundForm.listen_address" /></el-form-item></el-col>
         <el-col :span="10"><el-form-item label="监听端口"><el-input-number v-model="inboundForm.listen_port" :min="1" :max="65535" style="width:100%" /></el-form-item></el-col>
       </el-row>
+      <el-form-item><el-checkbox v-model="inboundForm.ipv6_only" :disabled="!inboundForm.listen_address.includes(':')">IPv6 仅监听（IPv6Only）</el-checkbox></el-form-item>
       <template v-if="!editingInboundId && inboundForm.security === 'reality'">
         <el-form-item label="REALITY 握手域名"><el-input v-model="inboundForm.handshake_server" placeholder="例如：www.microsoft.com" /></el-form-item>
         <el-form-item label="握手端口"><el-input-number v-model="inboundForm.handshake_port" :min="1" :max="65535" /></el-form-item>
