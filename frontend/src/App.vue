@@ -39,6 +39,7 @@ interface InboundRecord {
   security: string
   listen_address: string
   listen_port: number
+  ipv6_only: boolean
   enabled: boolean
   config_version: number
 }
@@ -67,7 +68,7 @@ const nodesLoading = ref(false)
 const inboundDialog = ref(false)
 const inboundBusy = ref(false)
 const editingInboundId = ref('')
-const inboundForm = ref({ config_version: 0, name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' })
+const inboundForm = ref({ config_version: 0, name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, ipv6_only: false, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' })
 const entryDialog = ref(false)
 const entryBusy = ref(false)
 const editingEntryId = ref('')
@@ -260,7 +261,7 @@ function openInboundDialog() {
 }
 function editInbound(inbound: InboundRecord) {
   editingInboundId.value = inbound.id
-  inboundForm.value = { config_version: inbound.config_version, name: inbound.name, security: inbound.security, listen_address: inbound.listen_address, listen_port: inbound.listen_port, enabled: inbound.enabled, handshake_server: '', handshake_port: 443, certificate_pem: '', private_key_pem: '' }
+  inboundForm.value = { config_version: inbound.config_version, name: inbound.name, security: inbound.security, listen_address: inbound.listen_address, listen_port: inbound.listen_port, ipv6_only: inbound.ipv6_only, enabled: inbound.enabled, handshake_server: '', handshake_port: 443, certificate_pem: '', private_key_pem: '' }
   inboundDialog.value = true
 }
 async function toggleInbound(inbound: InboundRecord) {
@@ -268,7 +269,7 @@ async function toggleInbound(inbound: InboundRecord) {
   try {
     await ElMessageBox.confirm('这只会修改数据库中的目标状态；运行中的核心不会立即变化。请随后执行配置预览并显式应用。继续？', inbound.enabled ? '停用入站' : '启用入站', { type: 'warning' })
     inboundBusy.value = true
-    await request('/api/v1/inbounds', { id: inbound.id, expected_config_version: inbound.config_version, name: inbound.name, protocol: inbound.protocol, transport: inbound.transport, security: inbound.security, listen_address: inbound.listen_address, listen_port: inbound.listen_port, enabled: !inbound.enabled })
+    await request('/api/v1/inbounds', { id: inbound.id, expected_config_version: inbound.config_version, name: inbound.name, protocol: inbound.protocol, transport: inbound.transport, security: inbound.security, listen_address: inbound.listen_address, listen_port: inbound.listen_port, ipv6_only: inbound.ipv6_only, enabled: !inbound.enabled })
     ElMessage.success('入站目标状态已保存；请预览并应用配置后才会影响运行中的核心')
     managedPreview.value = null
     await loadNodes()
@@ -296,7 +297,7 @@ async function saveInbound() {
   const id = editingInboundId.value || crypto.randomUUID()
   let inboundCreated = false
   try {
-    await request('/api/v1/inbounds', { id, expected_config_version: form.config_version, name: form.name.trim(), protocol: 'vless', transport: 'tcp', security: form.security, listen_address: form.listen_address.trim(), listen_port: Number(form.listen_port), enabled: form.enabled })
+    await request('/api/v1/inbounds', { id, expected_config_version: form.config_version, name: form.name.trim(), protocol: 'vless', transport: 'tcp', security: form.security, listen_address: form.listen_address.trim(), listen_port: Number(form.listen_port), ipv6_only: form.ipv6_only, enabled: form.enabled })
     inboundCreated = !editing
     if (!editing && form.security === 'reality') {
       await request('/api/v1/inbounds/' + id + '/reality/credentials', { handshake_server: form.handshake_server.trim(), handshake_port: Number(form.handshake_port) })
