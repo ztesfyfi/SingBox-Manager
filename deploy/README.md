@@ -95,3 +95,11 @@ The apply operation validates the generated candidate with the installed sing-bo
 - Existing listeners are checked before enabling managed inbounds; port conflicts are hard failures.
 - Backups are stored beside the managed config and are not automatically deleted.
 - This deployment does not install, stop, migrate, or modify Hiddify.
+
+## Caddy reverse proxy example (subscription token protection)
+
+Copy/adapt `deploy/Caddyfile.example`. The API is expected to remain bound to loopback. The example masks the 64-hex-character bearer token in request URI logs and supports an optional allow-list for the public subscription endpoint. Do not expose the raw token in analytics, CDN logs, tracing, or error reports either.
+
+For IP restrictions, edit the example's `remote_ip` CIDRs to your own trusted client ranges. For geographic restrictions, enforce policy at a trusted CDN/WAF edge; do not trust caller-supplied country headers. If using Cloudflare, configure trusted proxy handling and firewall origin access so clients cannot spoof edge headers.
+
+The app rate-limits each subscription token to 30 requests/minute using SQLite state shared across API restarts. This is not an IP-based abuse control; combine it with edge limits and allow-lists where appropriate.
