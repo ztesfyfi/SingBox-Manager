@@ -56,6 +56,10 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateAuditFieldsV6(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -172,5 +176,25 @@ func migrateLoginFailuresV5(db *sql.DB) error {
 		if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 5: %w", err) }
 	}
 	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 5: %w", err) }
+	return nil
+}
+
+func migrateAuditFieldsV6(db *sql.DB) error {
+	applied, err := migrationApplied(db, 6)
+	if err != nil { return fmt.Errorf("check migration 6: %w", err) }
+	if applied { return nil }
+	tx, err := db.Begin()
+	if err != nil { return fmt.Errorf("begin migration 6: %w", err) }
+	statements := []string{
+		`ALTER TABLE audit_logs ADD COLUMN ip TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE audit_logs ADD COLUMN result TEXT NOT NULL DEFAULT 'success'`,
+		`ALTER TABLE audit_logs ADD COLUMN resource_type TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE audit_logs ADD COLUMN resource_id TEXT NOT NULL DEFAULT ''`,
+		`CREATE INDEX idx_audit_logs_created_at ON audit_logs(created_at)`,
+		`CREATE INDEX idx_audit_logs_action_result ON audit_logs(action, result)`,
+		`INSERT INTO schema_migrations(version) VALUES (6)`,
+	}
+	for _, statement := range statements { if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 6: %w", err) } }
+	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 6: %w", err) }
 	return nil
 }
