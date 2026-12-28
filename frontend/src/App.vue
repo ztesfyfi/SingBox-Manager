@@ -793,11 +793,12 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
         <el-form-item label="REALITY 握手域名"><el-input v-model="inboundForm.handshake_server" placeholder="例如：www.microsoft.com" /></el-form-item>
         <el-form-item label="握手端口"><el-input-number v-model="inboundForm.handshake_port" :min="1" :max="65535" /></el-form-item>
       </template>
-      <template v-else>
+      <template v-else-if="!editingInboundId">
         <el-form-item label="证书 PEM"><el-input v-model="inboundForm.certificate_pem" type="textarea" :rows="4" placeholder="-----BEGIN CERTIFICATE-----" /></el-form-item>
         <el-form-item label="私钥 PEM"><el-input v-model="inboundForm.private_key_pem" type="textarea" :rows="4" placeholder="-----BEGIN PRIVATE KEY-----" /></el-form-item>
       </template>
-      <el-form-item><el-checkbox v-model="inboundForm.enabled">启用入站（保存时检查系统端口冲突）</el-checkbox></el-form-item>
+      <el-form-item><el-checkbox v-model="inboundForm.enabled">{{ editingInboundId ? "启用入站（保存后需预览并应用）" : "启用入站（保存时检查系统端口冲突）" }}</el-checkbox></el-form-item>
+      <el-alert v-if="editingInboundId" type="info" :closable="false" title="编辑仅修改入站资料，不会读取或更换已保存的密钥/证书。保存后需预览并应用配置。" />
     </el-form>
     <template #footer><el-button @click="inboundDialog=false">取消</el-button><el-button type="primary" :loading="inboundBusy" :disabled="!inboundForm.name.trim()" @click="saveInbound">{{ editingInboundId ? '保存修改' : '保存入站' }}</el-button></template>
   </el-dialog>
