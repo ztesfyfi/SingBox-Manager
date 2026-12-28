@@ -98,7 +98,7 @@ The apply operation validates the generated candidate with the installed sing-bo
 
 ## Caddy reverse proxy example (subscription token protection)
 
-Copy/adapt `deploy/Caddyfile.example`. The API is expected to remain bound to loopback. The example masks the 64-hex-character bearer token in request URI logs and supports an optional allow-list for the public subscription endpoint. Do not expose the raw token in analytics, CDN logs, tracing, or error reports either.
+Copy/adapt `deploy/Caddyfile.example`. The API is expected to remain bound to loopback. The example masks the 43-character base64url bearer token in request URI logs and supports an optional allow-list for the public subscription endpoint. Do not expose the raw token in analytics, CDN logs, tracing, or error reports either.
 
 For IP restrictions, edit the example's `remote_ip` CIDRs to your own trusted client ranges. For geographic restrictions, enforce policy at a trusted CDN/WAF edge; do not trust caller-supplied country headers. If using Cloudflare, configure trusted proxy handling and firewall origin access so clients cannot spoof edge headers.
 
@@ -115,7 +115,7 @@ Replace the example CIDR with the actual client allow-list. Remove the `@subscri
 
 :443 {
     @subscription_denied {
-        path_regexp subscription ^/sub/[a-fA-F0-9]{64}$
+        path_regexp subscription ^/sub/[A-Za-z0-9_-]{43}$
         not remote_ip 203.0.113.0/24
     }
     respond @subscription_denied "Forbidden" 403
@@ -126,7 +126,7 @@ Replace the example CIDR with the actual client allow-list. Remove the `@subscri
             wrap json
             fields {
                 request>uri replace {
-                    re /sub/[a-fA-F0-9]{64} /sub/[REDACTED]
+                    re /sub/[A-Za-z0-9_-]{43} /sub/[REDACTED]
                 }
             }
         }
