@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -11,8 +12,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"sync"
-	"time"
+		"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -24,17 +24,10 @@ var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{3,32}$`)
 
 type authAPI struct {
 	db       *sql.DB
-	mu       sync.Mutex
-	failures map[string]loginFailure
-}
-
-type loginFailure struct {
-	count int
-	until time.Time
 }
 
 func newAuthAPI(db *sql.DB) *authAPI {
-	return &authAPI{db: db, failures: make(map[string]loginFailure)}
+	return &authAPI{db: db}
 }
 
 func (a *authAPI) status(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +91,12 @@ func (a *authAPI) setup(w http.ResponseWriter, r *http.Request) {
 
 func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	if a.locked(ip) {
+	locked, lockErr := a.locked(r.Context(), ip)
+	if lockErr != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "登录限速存储暂不可用"})
+		return
+	}
+	if locked {
 		w.Header().Set("Retry-After", "900")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "登录尝试过多，请 15 分钟后再试"})
 		return
@@ -117,11 +115,17 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		"SELECT id,password_hash FROM admins WHERE username=?", strings.TrimSpace(req.Username)).
 		Scan(&id, &hash)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil {
-		a.recordFailure(ip)
+		if err := a.recordFailure(r.Context(), ip); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "登录限速存储暂不可用"})
+			return
+		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
 		return
 	}
-	a.clearFailures(ip)
+	if err := a.clearFailures(r.Context(), ip); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "登录限速存储暂不可用"})
+		return
+	}
 
 	raw, tokenHash, err := newToken()
 	if err != nil {
@@ -190,43 +194,31 @@ func (a *authAPI) sessionUsername(r *http.Request) (string, bool) {
 	return username, err == nil
 }
 
-func (a *authAPI) locked(ip string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	f := a.failures[ip]
-	if time.Now().After(f.until) {
-		delete(a.failures, ip)
-		return false
-	}
-	return f.count >= 5
+func (a *authAPI) locked(ctx context.Context, ip string) (bool, error) {
+	var count int
+	var until string
+	err := a.db.QueryRowContext(ctx, "SELECT failure_count, window_until FROM login_failures WHERE ip=?", ip).Scan(&count, &until)
+	if err == sql.ErrNoRows { return false, nil }
+	if err != nil { return false, err }
+	var active int
+	err = a.db.QueryRowContext(ctx, "SELECT CASE WHEN ? >= 5 AND julianday(?) > julianday('now') THEN 1 ELSE 0 END", count, until).Scan(&active)
+	return active == 1, err
 }
 
-func (a *authAPI) recordFailure(ip string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.failures) >= 4096 {
-		now := time.Now()
-		for key, item := range a.failures {
-			if now.After(item.until) {
-				delete(a.failures, key)
-			}
-		}
-		if len(a.failures) >= 4096 {
-			return
-		}
-	}
-	f := a.failures[ip]
-	if f.count == 0 || time.Now().After(f.until) {
-		f = loginFailure{until: time.Now().Add(15 * time.Minute)}
-	}
-	f.count++
-	a.failures[ip] = f
+func (a *authAPI) recordFailure(ctx context.Context, ip string) error {
+	_, err := a.db.ExecContext(ctx, `
+		INSERT INTO login_failures(ip, failure_count, window_until)
+		VALUES(?, 1, datetime('now', '+15 minutes'))
+		ON CONFLICT(ip) DO UPDATE SET
+		failure_count = CASE WHEN julianday(login_failures.window_until) <= julianday('now') THEN 1 ELSE login_failures.failure_count + 1 END,
+		window_until = CASE WHEN julianday(login_failures.window_until) <= julianday('now') THEN datetime('now', '+15 minutes') ELSE login_failures.window_until END
+	`, ip)
+	return err
 }
 
-func (a *authAPI) clearFailures(ip string) {
-	a.mu.Lock()
-	delete(a.failures, ip)
-	a.mu.Unlock()
+func (a *authAPI) clearFailures(ctx context.Context, ip string) error {
+	_, err := a.db.ExecContext(ctx, "DELETE FROM login_failures WHERE ip=?", ip)
+	return err
 }
 
 func (a *authAPI) audit(r *http.Request, actor, action string) error {
