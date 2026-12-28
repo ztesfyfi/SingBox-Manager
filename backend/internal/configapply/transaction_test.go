@@ -69,3 +69,24 @@ func TestApplyPreservesManagedConfigGroupReadableMode(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if got := info.Mode().Perm(); got != 0640 { t.Fatalf("candidate permissions = %o, want 640", got) }
 }
+
+func TestApplyCancellationDuringActivationStillRestoresAndReactivatesBackup(t *testing.T) {
+	path, old, tx := fixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	activationCalls := 0
+	tx.Activator = activatorFunc(func(callCtx context.Context) error {
+		activationCalls++
+		if activationCalls == 1 {
+			cancel()
+			return errors.New("activation interrupted")
+		}
+		if callCtx.Err() != nil { t.Fatalf("rollback activation inherited cancelled context: %v", callCtx.Err()) }
+		return nil
+	})
+	result, err := tx.Apply(ctx, path, []byte("new config"), digest(old))
+	if err == nil { t.Fatal("expected activation interruption") }
+	got, readErr := os.ReadFile(path)
+	if readErr != nil { t.Fatal(readErr) }
+	if string(got) != string(old) { t.Fatalf("active config not restored after cancellation: %s", got) }
+	if !result.RolledBack || activationCalls != 2 { t.Fatalf("rollback did not complete: result=%#v activation calls=%d", result, activationCalls) }
+}
