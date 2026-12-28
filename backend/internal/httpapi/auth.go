@@ -174,12 +174,55 @@ func (a *authAPI) me(w http.ResponseWriter, r *http.Request) {
 
 func (a *authAPI) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := a.sessionUsername(r); !ok {
+		actor, ok := a.sessionUsername(r)
+		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录或会话已过期"})
 			return
 		}
-		next.ServeHTTP(w, r)
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+		recorder := &auditResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(recorder, r)
+		result := "success"
+		if recorder.status >= http.StatusBadRequest {
+			result = "failure"
+		}
+		resourceType, resourceID := auditResource(r)
+		// Audit failures must not turn a completed management operation into an
+		// apparent failure; the event is best-effort and never includes request secrets.
+		_ = a.audit(r, actor, "http."+strings.ToLower(r.Method)+" "+r.URL.Path, result, resourceType, resourceID)
 	})
+}
+
+type auditResponseWriter struct {
+	http.ResponseWriter
+	status int
+	wroteHeader bool
+}
+
+func (w *auditResponseWriter) WriteHeader(status int) {
+	if w.wroteHeader { return }
+	w.status = status
+	w.wroteHeader = true
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *auditResponseWriter) Write(body []byte) (int, error) {
+	if !w.wroteHeader { w.WriteHeader(http.StatusOK) }
+	return w.ResponseWriter.Write(body)
+}
+
+func auditResource(r *http.Request) (string, string) {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	resourceType := "admin"
+	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "v1" {
+		resourceType = parts[2]
+	}
+	resourceID := strings.TrimSpace(r.PathValue("id"))
+	if resourceID == "" { resourceID = resourceType }
+	return resourceType, resourceID
 }
 
 func (a *authAPI) sessionUsername(r *http.Request) (string, bool) {
