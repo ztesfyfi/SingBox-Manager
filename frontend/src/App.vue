@@ -283,11 +283,11 @@ async function saveInbound() {
     ElMessage.error('请填写有效的入站名称、监听地址和端口')
     return
   }
-  if (form.security === 'reality' && (!form.handshake_server.trim() || !Number.isInteger(Number(form.handshake_port)) || Number(form.handshake_port) < 1 || Number(form.handshake_port) > 65535)) {
+  if (!editingInboundId.value && form.security === 'reality' && (!form.handshake_server.trim() || !Number.isInteger(Number(form.handshake_port)) || Number(form.handshake_port) < 1 || Number(form.handshake_port) > 65535)) {
     ElMessage.error('请填写有效的 REALITY 握手域名和端口')
     return
   }
-  if (form.security === 'tls' && (!form.certificate_pem.trim() || !form.private_key_pem.trim())) {
+  if (!editingInboundId.value && form.security === 'tls' && (!form.certificate_pem.trim() || !form.private_key_pem.trim())) {
     ElMessage.error('TLS 入站必须同时提供 PEM 证书和私钥，避免创建不可用入站')
     return
   }
