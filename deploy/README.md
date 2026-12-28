@@ -103,3 +103,37 @@ Copy/adapt `deploy/Caddyfile.example`. The API is expected to remain bound to lo
 For IP restrictions, edit the example's `remote_ip` CIDRs to your own trusted client ranges. For geographic restrictions, enforce policy at a trusted CDN/WAF edge; do not trust caller-supplied country headers. If using Cloudflare, configure trusted proxy handling and firewall origin access so clients cannot spoof edge headers.
 
 The app rate-limits each subscription token to 30 requests/minute using SQLite state shared across API restarts. This is not an IP-based abuse control; combine it with edge limits and allow-lists where appropriate.
+
+### Caddyfile example
+
+Replace the example CIDR with the actual client allow-list. Remove the `@subscription_denied` matcher and its `respond` directive if subscriptions should be public (the token remains the bearer credential). The filter masks the token in the request URI before it reaches the access log.
+
+```caddyfile
+{
+    admin off
+}
+
+:443 {
+    @subscription_denied {
+        path_regexp subscription ^/sub/[a-fA-F0-9]{64}$
+        not remote_ip 203.0.113.0/24
+    }
+    respond @subscription_denied "Forbidden" 403
+
+    log {
+        output file /var/log/caddy/singbox-manager-access.log
+        format filter {
+            wrap json
+            fields {
+                request>uri replace {
+                    re /sub/[a-fA-F0-9]{64} /sub/[REDACTED]
+                }
+            }
+        }
+    }
+
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+The API's per-token limiter is 30 requests/minute and is now stored in SQLite, shared across API restarts. It is not a per-IP limit. For geographic policy, use a trusted CDN/WAF and restrict origin access to that provider; never trust arbitrary client-supplied country headers.
