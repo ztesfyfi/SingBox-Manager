@@ -11,6 +11,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"os"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -24,11 +27,12 @@ const sessionLifetime = 12 * time.Hour
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{3,32}$`)
 
 type authAPI struct {
-	db       *sql.DB
+	db *sql.DB
+	trustedProxies []netip.Prefix
 }
 
 func newAuthAPI(db *sql.DB) *authAPI {
-	return &authAPI{db: db}
+	return &authAPI{db: db, trustedProxies: trustedProxyPrefixesFromEnv()}
 }
 
 func (a *authAPI) status(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +150,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法保存会话"})
 		return
 	}
-	setSessionCookie(w, r, raw, expires)
+	a.setSessionCookie(w, r, raw, expires)
 	_ = a.audit(r, req.Username, "auth.login", "success", "admin", fmt.Sprint(id))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
@@ -159,7 +163,7 @@ func (a *authAPI) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		_, _ = a.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE token_hash=?", hashToken(c.Value))
 	}
-	clearSessionCookie(w, r)
+	a.clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"authenticated": false})
 }
 
@@ -268,7 +272,7 @@ func (a *authAPI) clearFailures(ctx context.Context, ip string) error {
 }
 
 func (a *authAPI) audit(r *http.Request, actor, action, result, resourceType, resourceID string) error {
-	_, err := a.db.ExecContext(r.Context(), `INSERT INTO audit_logs(actor, action, ip, result, resource_type, resource_id) VALUES(?,?,?,?,?,?)`, actor, action, clientIP(r), result, resourceType, resourceID)
+	_, err := a.db.ExecContext(r.Context(), `INSERT INTO audit_logs(actor, action, ip, result, resource_type, resource_id) VALUES(?,?,?,?,?,?)`, actor, action, a.clientIP(r), result, resourceType, resourceID)
 	return err
 }
 
@@ -303,29 +307,75 @@ func hashToken(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
+func (a *authAPI) setSessionCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
-		Secure: isSecure(r), SameSite: http.SameSiteLaxMode,
+		Secure: a.isSecure(r), SameSite: http.SameSiteLaxMode,
 		Expires: expires, MaxAge: int(time.Until(expires).Seconds()),
 	})
 }
 
-func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+func (a *authAPI) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: "", Path: "/", HttpOnly: true,
-		Secure: isSecure(r), SameSite: http.SameSiteLaxMode, MaxAge: -1,
+		Secure: a.isSecure(r), SameSite: http.SameSiteLaxMode, MaxAge: -1,
 	})
 }
 
-func isSecure(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+func trustedProxyPrefixesFromEnv() []netip.Prefix {
+	raw := strings.TrimSpace(os.Getenv("SINGBOX_MANAGER_TRUSTED_PROXIES"))
+	if raw == "" { return nil }
+	var prefixes []netip.Prefix
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" { continue }
+		prefix, err := netip.ParsePrefix(item)
+		if err != nil {
+			if address, addressErr := netip.ParseAddr(item); addressErr == nil {
+				prefix = netip.PrefixFrom(address, address.BitLen())
+			} else {
+				log.Printf("WARNING: ignoring invalid trusted proxy entry %q", item)
+				continue
+			}
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		return host
+func (a *authAPI) isTrustedProxy(address netip.Addr) bool {
+	address = address.Unmap()
+	for _, prefix := range a.trustedProxies {
+		if prefix.Contains(address) { return true }
 	}
-	return r.RemoteAddr
+	return false
+}
+
+func (a *authAPI) clientIP(r *http.Request) string {
+	remote, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil { return r.RemoteAddr }
+	peer, err := netip.ParseAddr(remote)
+	if err != nil { return remote }
+	peer = peer.Unmap()
+	if !a.isTrustedProxy(peer) { return peer.String() }
+	forwarded := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	if len(forwarded) == 0 || len(forwarded) > 16 { return peer.String() }
+	chain := make([]netip.Addr, 0, len(forwarded))
+	for _, item := range forwarded {
+		address, parseErr := netip.ParseAddr(strings.TrimSpace(item))
+		if parseErr != nil { return peer.String() }
+		chain = append(chain, address.Unmap())
+	}
+	for i := len(chain)-1; i >= 0; i-- {
+		if !a.isTrustedProxy(chain[i]) { return chain[i].String() }
+	}
+	return chain[0].String()
+}
+
+func (a *authAPI) isSecure(r *http.Request) bool {
+	if r.TLS != nil { return true }
+	remote, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil { return false }
+	peer, err := netip.ParseAddr(remote)
+	return err == nil && a.isTrustedProxy(peer) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
