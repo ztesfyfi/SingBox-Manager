@@ -164,6 +164,10 @@ func TestNodeManagementRoutesRequireAuthAndPersist(t *testing.T) {
 	cookies:=login.Result().Cookies();if len(cookies)!=1{t.Fatal("expected session cookie")};cookie:=cookies[0]
 	inbound:=perform(handler,http.MethodPost,"/api/v1/inbounds",`{"id":"in-1","name":"Reality 443","protocol":"vless","transport":"tcp","security":"reality","listen_address":"0.0.0.0","listen_port":443,"enabled":true}`,cookie)
 	if inbound.Code!=http.StatusOK { t.Fatalf("save inbound status=%d body=%s",inbound.Code,inbound.Body.String()) }
+	updatedInbound:=perform(handler,http.MethodPost,"/api/v1/inbounds",`{"id":"in-1","expected_config_version":1,"name":"Renamed Reality","protocol":"vless","transport":"tcp","security":"reality","listen_address":"0.0.0.0","listen_port":443,"enabled":true}`,cookie)
+	if updatedInbound.Code!=http.StatusOK { t.Fatalf("versioned inbound update status=%d body=%s",updatedInbound.Code,updatedInbound.Body.String()) }
+	staleInbound:=perform(handler,http.MethodPost,"/api/v1/inbounds",`{"id":"in-1","expected_config_version":1,"name":"Stale Name","protocol":"vless","transport":"tcp","security":"reality","listen_address":"0.0.0.0","listen_port":443,"enabled":true}`,cookie)
+	if staleInbound.Code!=http.StatusConflict { t.Fatalf("stale inbound update status=%d want 409 body=%s",staleInbound.Code,staleInbound.Body.String()) }
 	entry:=perform(handler,http.MethodPost,"/api/v1/client-entries",`{"id":"entry-1","inbound_id":"in-1","name":"US Entry","endpoint_host":"edge.example.com","endpoint_port":443,"protocol":"vless","transport":"tcp","security":"reality","template_id":"vless-reality-tcp","fingerprint":"fp-entry-1","enabled":true}`,cookie)
 	if entry.Code!=http.StatusOK { t.Fatalf("save entry status=%d body=%s",entry.Code,entry.Body.String()) }
 	repository:=node.NewRepository(db)
