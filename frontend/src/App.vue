@@ -40,6 +40,7 @@ interface InboundRecord {
   listen_address: string
   listen_port: number
   enabled: boolean
+  config_version: number
 }
 interface EntryRecord {
   id: string
@@ -65,7 +66,8 @@ const entries = ref<EntryRecord[]>([])
 const nodesLoading = ref(false)
 const inboundDialog = ref(false)
 const inboundBusy = ref(false)
-const inboundForm = ref({ name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' })
+const editingInboundId = ref('')
+const inboundForm = ref({ config_version: 0, name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' })
 const entryDialog = ref(false)
 const entryBusy = ref(false)
 const editingEntryId = ref('')
@@ -252,8 +254,27 @@ async function applyGeneratorPlan() {
   finally { generatorBusy.value = false }
 }
 function openInboundDialog() {
-  inboundForm.value = { name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' }
+  editingInboundId.value = ''
+  inboundForm.value = { config_version: 0, name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, enabled: true, handshake_server: 'www.microsoft.com', handshake_port: 443, certificate_pem: '', private_key_pem: '' }
   inboundDialog.value = true
+}
+function editInbound(inbound: InboundRecord) {
+  editingInboundId.value = inbound.id
+  inboundForm.value = { config_version: inbound.config_version, name: inbound.name, security: inbound.security, listen_address: inbound.listen_address, listen_port: inbound.listen_port, enabled: inbound.enabled, handshake_server: '', handshake_port: 443, certificate_pem: '', private_key_pem: '' }
+  inboundDialog.value = true
+}
+async function toggleInbound(inbound: InboundRecord) {
+  if (inboundBusy.value) return
+  try {
+    await ElMessageBox.confirm('这只会修改数据库中的目标状态；运行中的核心不会立即变化。请随后执行配置预览并显式应用。继续？', inbound.enabled ? '停用入站' : '启用入站', { type: 'warning' })
+    inboundBusy.value = true
+    await request('/api/v1/inbounds', { id: inbound.id, expected_config_version: inbound.config_version, name: inbound.name, protocol: inbound.protocol, transport: inbound.transport, security: inbound.security, listen_address: inbound.listen_address, listen_port: inbound.listen_port, enabled: !inbound.enabled })
+    ElMessage.success('入站目标状态已保存；请预览并应用配置后才会影响运行中的核心')
+    managedPreview.value = null
+    await loadNodes()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error instanceof Error ? error.message : '切换入站状态失败')
+  } finally { inboundBusy.value = false }
 }
 async function saveInbound() {
   if (inboundBusy.value) return
@@ -271,18 +292,21 @@ async function saveInbound() {
     return
   }
   inboundBusy.value = true
-  const id = crypto.randomUUID()
+  const editing = Boolean(editingInboundId.value)
+  const id = editingInboundId.value || crypto.randomUUID()
   let inboundCreated = false
   try {
-    await request('/api/v1/inbounds', { id, name: form.name.trim(), protocol: 'vless', transport: 'tcp', security: form.security, listen_address: form.listen_address.trim(), listen_port: Number(form.listen_port), enabled: form.enabled })
-    inboundCreated = true
-    if (form.security === 'reality') {
+    await request('/api/v1/inbounds', { id, expected_config_version: form.config_version, name: form.name.trim(), protocol: 'vless', transport: 'tcp', security: form.security, listen_address: form.listen_address.trim(), listen_port: Number(form.listen_port), enabled: form.enabled })
+    inboundCreated = !editing
+    if (!editing && form.security === 'reality') {
       await request('/api/v1/inbounds/' + id + '/reality/credentials', { handshake_server: form.handshake_server.trim(), handshake_port: Number(form.handshake_port) })
-    } else {
+    } else if (!editing) {
       await request('/api/v1/inbounds/' + id + '/tls/certificate', { certificate_pem: form.certificate_pem, private_key_pem: form.private_key_pem })
     }
     inboundDialog.value = false
-    ElMessage.success('服务端入站及安全凭据已保存')
+    editingInboundId.value = ''
+    managedPreview.value = null
+    ElMessage.success(editing ? '入站资料已更新；请预览并应用配置后才会影响运行中的核心' : '服务端入站及安全凭据已保存；请预览并应用配置')
     await loadNodes()
   } catch (error) {
     if (inboundCreated) {
@@ -734,7 +758,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
               <el-table-column prop="name" label="名称" min-width="130" />
               <el-table-column prop="protocol" label="协议" width="90" />
               <el-table-column prop="security" label="安全层" width="110" />
-              <el-table-column label="操作" width="90"><template #default="scope"><el-button link type="danger" @click="deleteInbound(scope.row.id)">删除</el-button></template></el-table-column>
+              <el-table-column label="操作" min-width="190" fixed="right"><template #default="scope"><el-button link type="primary" @click="editInbound(scope.row)">编辑</el-button><el-button link :type="scope.row.enabled ? 'warning' : 'success'" @click="toggleInbound(scope.row)">{{ scope.row.enabled ? '停用' : '启用' }}</el-button><el-button link type="danger" @click="deleteInbound(scope.row.id)">删除</el-button></template></el-table-column>
               <el-table-column label="监听地址" min-width="180"><template #default="scope">{{ scope.row.listen_address }}:{{ scope.row.listen_port }}</template></el-table-column>
               <el-table-column label="状态" width="90"><template #default="scope"><el-tag :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
             </el-table>
@@ -757,15 +781,15 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
     </el-container>
   </el-container>
 
-  <el-dialog v-model="inboundDialog" title="新增 VLESS 服务端入站" width="min(620px, 94vw)" destroy-on-close>
+  <el-dialog v-model="inboundDialog" :title="editingInboundId ? '编辑 VLESS 服务端入站' : '新增 VLESS 服务端入站'" width="min(620px, 94vw)" destroy-on-close>
     <el-form label-position="top">
       <el-form-item label="入站名称"><el-input v-model="inboundForm.name" maxlength="64" placeholder="例如：VLESS-REALITY" /></el-form-item>
-      <el-form-item label="安全层"><el-radio-group v-model="inboundForm.security"><el-radio-button value="reality">REALITY</el-radio-button><el-radio-button value="tls">TLS</el-radio-button></el-radio-group></el-form-item>
+      <el-form-item label="安全层"><el-radio-group v-model="inboundForm.security" :disabled="Boolean(editingInboundId)"><el-radio-button value="reality">REALITY</el-radio-button><el-radio-button value="tls">TLS</el-radio-button></el-radio-group></el-form-item>
       <el-row :gutter="12">
         <el-col :span="14"><el-form-item label="监听 IP"><el-input v-model="inboundForm.listen_address" /></el-form-item></el-col>
         <el-col :span="10"><el-form-item label="监听端口"><el-input-number v-model="inboundForm.listen_port" :min="1" :max="65535" style="width:100%" /></el-form-item></el-col>
       </el-row>
-      <template v-if="inboundForm.security === 'reality'">
+      <template v-if="!editingInboundId && inboundForm.security === 'reality'">
         <el-form-item label="REALITY 握手域名"><el-input v-model="inboundForm.handshake_server" placeholder="例如：www.microsoft.com" /></el-form-item>
         <el-form-item label="握手端口"><el-input-number v-model="inboundForm.handshake_port" :min="1" :max="65535" /></el-form-item>
       </template>
@@ -775,7 +799,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
       </template>
       <el-form-item><el-checkbox v-model="inboundForm.enabled">启用入站（保存时检查系统端口冲突）</el-checkbox></el-form-item>
     </el-form>
-    <template #footer><el-button @click="inboundDialog=false">取消</el-button><el-button type="primary" :loading="inboundBusy" :disabled="!inboundForm.name.trim()" @click="saveInbound">保存入站</el-button></template>
+    <template #footer><el-button @click="inboundDialog=false">取消</el-button><el-button type="primary" :loading="inboundBusy" :disabled="!inboundForm.name.trim()" @click="saveInbound">{{ editingInboundId ? '保存修改' : '保存入站' }}</el-button></template>
   </el-dialog>
   <el-dialog v-model="entryDialog" :title="editingEntryId ? '编辑客户端入口' : '新增客户端入口'" width="min(560px, 94vw)" destroy-on-close>
     <el-form label-position="top">
