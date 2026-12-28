@@ -109,3 +109,29 @@ func TestRepositoryEntryCannotMoveBetweenInbounds(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if len(stored) != 1 || stored[0].InboundID != first.ID { t.Fatalf("entry binding changed unexpectedly: %#v", stored) }
 }
+
+func TestSaveInboundVersionedRejectsStaleAndImmutableChanges(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(t.TempDir()+"/versioned.db")
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	repo := node.NewRepository(db)
+	in := testInbound("versioned", "127.0.0.1", 18443)
+	if err := repo.SaveInboundVersioned(ctx, in, 0); err != nil { t.Fatal(err) }
+	stored, err := repo.GetInbound(ctx, in.ID)
+	if err != nil { t.Fatal(err) }
+	if stored.ConfigVersion != 1 { t.Fatalf("initial config version=%d want 1", stored.ConfigVersion) }
+	stale := stored
+	stale.Name = "stale write"
+	if err := repo.SaveInboundVersioned(ctx, stale, 0); err == nil { t.Fatal("expected stale version rejection") }
+	current := stored
+	current.Name = "renamed"
+	current.ListenPort = 18444
+	if err := repo.SaveInboundVersioned(ctx, current, stored.ConfigVersion); err != nil { t.Fatal(err) }
+	updated, err := repo.GetInbound(ctx, in.ID)
+	if err != nil { t.Fatal(err) }
+	if updated.ConfigVersion != 2 || updated.Name != "renamed" || updated.ListenPort != 18444 { t.Fatalf("unexpected updated inbound: %+v", updated) }
+	changedSecurity := updated
+	changedSecurity.Security = "tls"
+	if err := repo.SaveInboundVersioned(ctx, changedSecurity, updated.ConfigVersion); err == nil { t.Fatal("expected immutable security change rejection") }
+}
