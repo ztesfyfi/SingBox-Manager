@@ -95,7 +95,7 @@ func (a *authAPI) setup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := a.clientIP(r)
 	locked, lockErr := a.locked(r.Context(), ip)
 	if lockErr != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "登录限速存储暂不可用"})
