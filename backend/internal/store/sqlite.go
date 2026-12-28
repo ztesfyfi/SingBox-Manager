@@ -60,6 +60,10 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateSubscriptionRateLimitsV7(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -196,5 +200,21 @@ func migrateAuditFieldsV6(db *sql.DB) error {
 	}
 	for _, statement := range statements { if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 6: %w", err) } }
 	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 6: %w", err) }
+	return nil
+}
+
+func migrateSubscriptionRateLimitsV7(db *sql.DB) error {
+	applied, err := migrationApplied(db, 7)
+	if err != nil { return fmt.Errorf("check migration 7: %w", err) }
+	if applied { return nil }
+	tx, err := db.Begin()
+	if err != nil { return fmt.Errorf("begin migration 7: %w", err) }
+	statements := []string{
+		`CREATE TABLE subscription_rate_limits (token_hash TEXT PRIMARY KEY, window_start TEXT NOT NULL, request_count INTEGER NOT NULL CHECK(request_count >= 0), updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE INDEX idx_subscription_rate_limits_updated_at ON subscription_rate_limits(updated_at)`,
+		`INSERT INTO schema_migrations(version) VALUES (7)`,
+	}
+	for _, statement := range statements { if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 7: %w", err) } }
+	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 7: %w", err) }
 	return nil
 }
