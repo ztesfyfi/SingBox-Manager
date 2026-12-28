@@ -20,7 +20,7 @@ import (
 )
 
 type nodeAPI struct { repo *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error); configPath string; applyTransaction *configapply.Transaction }
-type inboundRequest struct { ID string `json:"id"`; Name string `json:"name"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; ListenAddress string `json:"listen_address"`; ListenPort uint16 `json:"listen_port"`; IPv6Only bool `json:"ipv6_only"`; Enabled bool `json:"enabled"` }
+type inboundRequest struct { ID string `json:"id"`; ExpectedConfigVersion int64 `json:"expected_config_version"`; Name string `json:"name"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; ListenAddress string `json:"listen_address"`; ListenPort uint16 `json:"listen_port"`; IPv6Only bool `json:"ipv6_only"`; Enabled bool `json:"enabled"` }
 type entryRequest struct { ID string `json:"id"`; InboundID string `json:"inbound_id"`; Name string `json:"name"`; EndpointHost string `json:"endpoint_host"`; EndpointPort uint16 `json:"endpoint_port"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; TemplateID string `json:"template_id"`; Fingerprint string `json:"fingerprint"`; Enabled bool `json:"enabled"`; SortOrder int `json:"sort_order"`; CategoryTags []string `json:"category_tags"` }
 type realityCredentialRequest struct { HandshakeServer string `json:"handshake_server"`; HandshakePort uint16 `json:"handshake_port"`; Reset bool `json:"reset"` }
 type resetCredentialRequest struct { Reset bool `json:"reset"` }
@@ -42,7 +42,12 @@ func(a *nodeAPI)saveInbound(w http.ResponseWriter,r *http.Request){
 		conflicts:=portscan.Conflicts(v.ListenAddress,v.ListenPort,v.Transport,v.IPv6Only,listeners)
 		if len(conflicts)>0{writeJSON(w,409,map[string]any{"error":"requested listener conflicts with an active system socket","conflicts":conflicts});return}
 	}
-	if e:=a.repo.SaveInbound(r.Context(),v);e!=nil{writeJSON(w,400,map[string]string{"error":e.Error()});return}
+	if q.ExpectedConfigVersion < 0 { writeJSON(w,400,map[string]string{"error":"expected_config_version cannot be negative"});return }
+	if e:=a.repo.SaveInboundVersioned(r.Context(),v,q.ExpectedConfigVersion);e!=nil{
+		status:=http.StatusBadRequest
+		if strings.Contains(e.Error(),"changed since") || strings.Contains(e.Error(),"no longer exists") { status=http.StatusConflict }
+		writeJSON(w,status,map[string]string{"error":e.Error()});return
+	}
 	writeJSON(w,200,map[string]any{"saved":true,"id":v.ID})
 }
 func(a *nodeAPI)deleteInbound(w http.ResponseWriter,r *http.Request){id:=strings.TrimSpace(r.PathValue("id"));if id==""{writeJSON(w,400,map[string]string{"error":"id required"});return};if e:=a.repo.DeleteInbound(r.Context(),id);e!=nil{writeJSON(w,409,map[string]string{"error":e.Error()});return};writeJSON(w,200,map[string]bool{"deleted":true})}
