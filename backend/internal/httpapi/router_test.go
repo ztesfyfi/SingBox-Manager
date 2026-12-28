@@ -109,7 +109,8 @@ func TestSetupLoginSessionAndLogout(t *testing.T) {
 }
 
 func TestLoginRateLimit(t *testing.T) {
-	handler := New(testDB(t))
+	db := testDB(t)
+	handler := New(db)
 	for i := 0; i < 5; i++ {
 		rec := perform(handler, http.MethodPost, "/api/auth/login",
 			`{"username":"nobody","password":"wrong-password"}`, nil)
@@ -125,6 +126,10 @@ func TestLoginRateLimit(t *testing.T) {
 	if rec.Header().Get("Retry-After") != "900" {
 		t.Fatalf("Retry-After = %q, want 900", rec.Header().Get("Retry-After"))
 	}
+	// A fresh API instance must observe the same persisted lockout.
+	restarted := New(db)
+	rec = perform(restarted, http.MethodPost, "/api/auth/login", `{"username":"nobody","password":"wrong-password"}`, nil)
+	if rec.Code != http.StatusTooManyRequests { t.Fatalf("after API restart status=%d, want 429", rec.Code) }
 }
 
 func TestExpiredSessionRejected(t *testing.T) {
