@@ -75,6 +75,12 @@ func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result R
 	info,err:=src.Stat();if err!=nil{return result,fmt.Errorf("%v; rollback failed stat backup: %w",cause,err)}
 	temp,err:=os.CreateTemp(dir,filepath.Base(path)+".rollback-*");if err!=nil{return result,fmt.Errorf("%v; rollback failed creating temp file: %w",cause,err)}
 	tmp:=temp.Name();defer os.Remove(tmp)
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		if err = temp.Chown(int(stat.Uid), int(stat.Gid)); err != nil {
+			temp.Close()
+			return result, fmt.Errorf("%v; rollback failed preserving ownership: %w", cause, err)
+		}
+	}
 	if err=temp.Chmod(info.Mode().Perm());err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed chmod: %w",cause,err)}
 	if _,err=io.Copy(temp,src);err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed copying backup: %w",cause,err)}
 	if err=temp.Sync();err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed syncing backup: %w",cause,err)}
