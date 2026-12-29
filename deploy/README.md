@@ -1,6 +1,6 @@
 # Linux systemd deployment
 
-This deployment is intentionally isolated from any existing `sing-box.service`, Hiddify, or other proxy manager. It creates and controls only `singbox-manager-core.service`.
+This deployment is intended to become the standalone proxy manager after an explicitly planned migration. It creates and controls only `singbox-manager-core.service`; it does not inspect, stop, or remove existing proxy services.
 
 ## Requirements
 
@@ -76,7 +76,7 @@ systemctl enable --now singbox-manager.service
 systemctl status singbox-manager-core.service singbox-manager.service
 ```
 
-The API listens only on `127.0.0.1:8080`. Configure Caddy or another trusted reverse proxy separately if remote browser access is needed. Do not expose port 8080 directly to the public internet. The systemd unit trusts only loopback as a reverse proxy by default (`SINGBOX_MANAGER_TRUSTED_PROXIES=127.0.0.1/32,::1/128`). The API uses `X-Forwarded-For` and `X-Forwarded-Proto` only when the direct peer is inside this explicit trusted-proxy list. If the proxy runs elsewhere, replace the list with its exact IP/CIDR; never trust all networks or accept forwarded headers from public clients. The systemd unit trusts only loopback as a reverse proxy by default (`SINGBOX_MANAGER_TRUSTED_PROXIES=127.0.0.1/32,::1/128`). The API uses `X-Forwarded-For` and `X-Forwarded-Proto` only when the direct peer is inside this explicit trusted-proxy list. If the proxy runs elsewhere, replace the list with its exact IP/CIDR; never trust all networks or accept forwarded headers from public clients.
+The API listens only on `127.0.0.1:8080`. Configure Caddy or another trusted reverse proxy separately if remote browser access is needed. Do not expose port 8080 directly to the public internet. The systemd unit trusts only loopback as a reverse proxy by default (`SINGBOX_MANAGER_TRUSTED_PROXIES=127.0.0.1/32,::1/128`). The API uses `X-Forwarded-For` and `X-Forwarded-Proto` only when the direct peer is inside this explicit trusted-proxy list. If the proxy runs elsewhere, replace the list with its exact IP/CIDR; never trust all networks or accept forwarded headers from public clients.
 
 ## 6. Apply a managed configuration
 
