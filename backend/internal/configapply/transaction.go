@@ -52,7 +52,7 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	temp,err:=os.CreateTemp(dir,base+".candidate-*");if err!=nil{return result,fmt.Errorf("create candidate config: %w",err)}
 	tempPath:=temp.Name();defer os.Remove(tempPath)
 	mode:=info.Mode().Perm()&0777
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+	if stat, ok := originalInfo.Sys().(*syscall.Stat_t); ok {
 		if err=temp.Chown(int(stat.Uid),int(stat.Gid));err!=nil{temp.Close();return result,fmt.Errorf("preserve candidate config ownership: %w",err)}
 	}
 	if err=temp.Chmod(mode);err!=nil{temp.Close();return result,fmt.Errorf("preserve candidate config permissions: %w",err)}
@@ -63,13 +63,13 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	latest,err:=os.ReadFile(path);if err!=nil{return result,fmt.Errorf("recheck active config before replace: %w",err)}
 	if digest(latest)!=oldHash{return result,errors.New("active config changed during apply; refusing to overwrite external update")}
 	if err=os.Rename(tempPath,path);err!=nil{return result,fmt.Errorf("atomically replace active config: %w",err)}
-	if err=syncDir(dir);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("sync config directory: %w",err));return rolled,rollbackErr}
-	if err=t.Activator.Activate(ctx);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("activate updated service: %w",err));return rolled,rollbackErr}
-	if err=t.Health.Healthy(ctx);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,fmt.Errorf("service health check failed: %w",err));return rolled,rollbackErr}
+	if err=syncDir(dir);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,info,fmt.Errorf("sync config directory: %w",err));return rolled,rollbackErr}
+	if err=t.Activator.Activate(ctx);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,info,fmt.Errorf("activate updated service: %w",err));return rolled,rollbackErr}
+	if err=t.Health.Healthy(ctx);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,info,fmt.Errorf("service health check failed: %w",err));return rolled,rollbackErr}
 	result.AppliedAt=time.Now().UTC();return result,nil
 }
 
-func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result Result,cause error)(Result,error){
+func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result Result,originalInfo os.FileInfo,cause error)(Result,error){
 	rollbackCtx,cancel:=context.WithTimeout(context.WithoutCancel(ctx),20*time.Second);defer cancel()
 	dir:=filepath.Dir(path);src,err:=os.Open(backupPath);if err!=nil{return result,fmt.Errorf("%v; rollback failed opening backup: %w",cause,err)};defer src.Close()
 	info,err:=src.Stat();if err!=nil{return result,fmt.Errorf("%v; rollback failed stat backup: %w",cause,err)}
@@ -81,7 +81,7 @@ func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result R
 			return result, fmt.Errorf("%v; rollback failed preserving ownership: %w", cause, err)
 		}
 	}
-	if err=temp.Chmod(info.Mode().Perm());err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed chmod: %w",cause,err)}
+	if err=temp.Chmod(originalInfo.Mode().Perm());err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed chmod: %w",cause,err)}
 	if _,err=io.Copy(temp,src);err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed copying backup: %w",cause,err)}
 	if err=temp.Sync();err!=nil{temp.Close();return result,fmt.Errorf("%v; rollback failed syncing backup: %w",cause,err)}
 	if err=temp.Close();err!=nil{return result,fmt.Errorf("%v; rollback failed closing backup: %w",cause,err)}
