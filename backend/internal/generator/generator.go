@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
 
@@ -77,12 +78,20 @@ type Plan struct {
 }
 
 func Fingerprint(e node.ClientEntry) string {
-	canonical:=strings.ToLower(strings.TrimSpace(e.InboundID))+"|"+
-		strings.ToLower(strings.TrimSpace(e.EndpointHost))+"|"+
-		fmt.Sprint(e.EndpointPort)+"|"+strings.ToLower(e.Protocol)+"|"+
-		strings.ToLower(e.Transport)+"|"+strings.ToLower(e.Security)+"|"+
+	host := strings.TrimSpace(e.EndpointHost)
+	if address, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		host = address.Unmap().String()
+	} else {
+		host = strings.TrimSuffix(strings.ToLower(host), ".")
+	}
+	canonical := strings.ToLower(strings.TrimSpace(e.InboundID)) + "|" +
+		host + "|" +
+		fmt.Sprint(e.EndpointPort) + "|" +
+		strings.ToLower(strings.TrimSpace(e.Protocol)) + "|" +
+		strings.ToLower(strings.TrimSpace(e.Transport)) + "|" +
+		strings.ToLower(strings.TrimSpace(e.Security)) + "|" +
 		strings.ToLower(strings.TrimSpace(e.TemplateID))
-	sum:=sha256.Sum256([]byte(canonical))
+	sum := sha256.Sum256([]byte(canonical))
 	return hex.EncodeToString(sum[:])
 }
 
