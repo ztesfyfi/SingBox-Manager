@@ -52,7 +52,7 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	temp,err:=os.CreateTemp(dir,base+".candidate-*");if err!=nil{return result,fmt.Errorf("create candidate config: %w",err)}
 	tempPath:=temp.Name();defer os.Remove(tempPath)
 	mode:=info.Mode().Perm()&0777
-	if stat, ok := originalInfo.Sys().(*syscall.Stat_t); ok {
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
 		if err=temp.Chown(int(stat.Uid),int(stat.Gid));err!=nil{temp.Close();return result,fmt.Errorf("preserve candidate config ownership: %w",err)}
 	}
 	if err=temp.Chmod(mode);err!=nil{temp.Close();return result,fmt.Errorf("preserve candidate config permissions: %w",err)}
