@@ -27,7 +27,7 @@ func TestApplyAtomicallyReplacesConfigAndKeepsPrivateBackup(t *testing.T){
 	got,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)};if string(got)!=string(candidate){t.Fatalf("active=%s",got)}
 	backup,err:=os.ReadFile(result.BackupPath);if err!=nil{t.Fatal(err)};if string(backup)!=string(old){t.Fatalf("backup=%s",backup)}
 	info,err:=os.Stat(result.BackupPath);if err!=nil{t.Fatal(err)};if info.Mode().Perm()&0077!=0{t.Fatalf("backup permissions too broad: %o",info.Mode().Perm())}
-	if result.RolledBack||result.CurrentSHA256!=digest(candidate){t.Fatalf("unexpected result: %#v",result)}
+	if result.RolledBack||result.CurrentSHA256!=digest(candidate)||result.Stage!="applied"{t.Fatalf("unexpected result: %#v",result)}
 }
 func TestApplyRejectsStalePreviewWithoutMutation(t *testing.T){
 	path,old,tx:=fixture(t);if err:=os.WriteFile(path,[]byte("external edit"),0600);err!=nil{t.Fatal(err)}
@@ -44,7 +44,7 @@ func TestApplyActivationFailureRollsBack(t *testing.T){
 	tx.Activator=activatorFunc(func(context.Context)error{activationCalls++;if activationCalls==1{return errors.New("reload failed")};return nil})
 	result,err:=tx.Apply(context.Background(),path,[]byte("new config"),digest(old));if err==nil{t.Fatal("expected activation failure")}
 	got,_:=os.ReadFile(path);if string(got)!=string(old){t.Fatalf("rollback failed, active config=%s",got)}
-	if !result.RolledBack{t.Fatalf("rollback flag not set: %#v",result)}
+	if !result.RolledBack||result.Stage!="rolled_back"{t.Fatalf("rollback flag/stage not set: %#v",result)}
 }
 func TestApplyHealthFailureRollsBackAndReactivatesOldConfig(t *testing.T){
 	path,old,tx:=fixture(t);healthCalls:=0;activationCalls:=0
@@ -52,7 +52,7 @@ func TestApplyHealthFailureRollsBackAndReactivatesOldConfig(t *testing.T){
 	tx.Health=healthFunc(func(context.Context)error{healthCalls++;if healthCalls==1{return errors.New("health timeout")};return nil})
 	result,err:=tx.Apply(context.Background(),path,[]byte("new config"),digest(old));if err==nil{t.Fatal("expected health failure")}
 	got,_:=os.ReadFile(path);if string(got)!=string(old){t.Fatalf("rollback failed, active config=%s",got)}
-	if !result.RolledBack||activationCalls!=2||healthCalls!=2{t.Fatalf("rollback not fully verified: result=%#v activations=%d health=%d",result,activationCalls,healthCalls)}
+	if !result.RolledBack||result.Stage!="rolled_back"||activationCalls!=2||healthCalls!=2{t.Fatalf("rollback not fully verified: result=%#v activations=%d health=%d",result,activationCalls,healthCalls)}
 }
 func TestApplyRejectsSymlinkTarget(t *testing.T){
 	dir:=t.TempDir();real:=filepath.Join(dir,"real.json");link:=filepath.Join(dir,"link.json")
@@ -88,5 +88,5 @@ func TestApplyCancellationDuringActivationStillRestoresAndReactivatesBackup(t *t
 	got, readErr := os.ReadFile(path)
 	if readErr != nil { t.Fatal(readErr) }
 	if string(got) != string(old) { t.Fatalf("active config not restored after cancellation: %s", got) }
-	if !result.RolledBack || activationCalls != 2 { t.Fatalf("rollback did not complete: result=%#v activation calls=%d", result, activationCalls) }
+	if !result.RolledBack || result.Stage != "rolled_back" || activationCalls != 2 { t.Fatalf("rollback did not complete: result=%#v activation calls=%d", result, activationCalls) }
 }
