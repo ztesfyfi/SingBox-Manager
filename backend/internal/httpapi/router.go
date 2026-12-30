@@ -19,14 +19,15 @@ func New(db *sql.DB)http.Handler{return NewWithKey(db,nil)}
 func NewWithKey(db *sql.DB,key []byte)http.Handler{return newWithKeyAndScanner(db,key,portscan.Scan)}
 func newWithKeyAndScanner(db *sql.DB,key []byte,scanner func(context.Context)([]portscan.Listener,error))http.Handler{
 	repo:=node.NewRepositoryWithKey(db,key)
-	a:=&API{db:db,singbox:singbox.New(),nodes:repo,scanListeners:scanner}
+\tauth:=newAuthAPI(db)
+\ta:=&API{db:db,singbox:singbox.New(),nodes:repo,scanListeners:scanner}
 	configPath:=os.Getenv("SINGBOX_MANAGER_CORE_CONFIG")
 	if configPath=="" { configPath="/etc/singbox-manager/sing-box.json" }
 	coreRuntime:=configapply.NewSystemdRuntime(configPath)
 	applyTransaction:=&configapply.Transaction{Validator:coreRuntime,Activator:coreRuntime,Health:coreRuntime}
-	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:scanner,configPath:configPath,applyTransaction:applyTransaction}
+	nodeHandlers:=&nodeAPI{repo:repo,scanListeners:scanner,configPath:configPath,applyTransaction:applyTransaction,auditApply:func(r *http.Request,action,result,resourceID string){ actor,_:=auth.sessionUsername(r); _=auth.audit(r,actor,action,result,"config",resourceID) }}
 	subscriptionHandlers:=newSubscriptionAPI(db,repo,a.singbox)
-	auth:=newAuthAPI(db);mux:=http.NewServeMux()
+	mux:=http.NewServeMux()
 	mux.HandleFunc("GET /api/health",a.health)
 	mux.HandleFunc("GET /api/auth/status",auth.status)
 	mux.HandleFunc("POST /api/auth/setup",auth.setup)
