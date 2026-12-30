@@ -18,7 +18,7 @@
 - [x] VLESS TLS/TCP（PEM 证书/私钥匹配与有效期校验、加密存储、服务端配置组装、客户端 sing-box 导出、固定 sing-box 版本真实校验；自动 ACME 续期待后续）
 - [ ] Trojan、Shadowsocks（按 sing-box 版本能力逐步支持）
 - [ ] 协议、传输、安全层模板及兼容矩阵
-- [x] 多节点管理、数据库监听冲突检测及系统 socket 预检
+- [x] 多节点管理、数据库监听冲突检测及系统 socket 预检；socket 仅在 cgroup 精确证明属于专属核心 unit 时排除，PID 缺失、进程退出、权限不足及 cgroup 无法识别均按冲突处理
 - [x] 服务端 inbound 与客户端入口成对生成和校验（REALITY/TLS）
 - [x] 单入口 sing-box outbound JSON 导出（REALITY/TLS）
 - [x] 多个客户端入口复用真实 inbound，不按入口创建独立进程
@@ -86,3 +86,9 @@
 - [x] 一次性 UUID/订阅 Token 的前端展示状态清理：UUID 提示关闭后清空局部值；订阅密钥提示可关闭清空，切换页面也清空。
 - [x] 配置应用事务结果增加稳定阶段字段，API 成功/失败响应统一提供 `stage`、`rolled_back`、`backup_path` 和事务结果；前端失败提示展示阶段与回滚/备份状态。
 - [x] README 同步当前逐入口订阅校验、健康探测、会话轮换、审计覆盖范围和生产部署可信代理要求，并明确尚未具备的功能。
+
+
+## 本轮加固记录（2026-12-30）
+- [x] #12 端口扫描失败关闭：socket 归属判定抽为可注入逻辑；只有精确识别 `singbox-manager-core.service` cgroup 才可排除，权限不足、进程退出、PID 缺失及格式异常均保留为冲突，并增加自动化测试。
+- [x] #21 统一托管预览失效：所有入站、客户端入口、生成器资源的成功写请求都在统一 API 层清除旧预览，覆盖新增、编辑、启停、删除、凭据与生成器操作。
+- [x] #22 统一前端 ApiError：保留 HTTP 状态、响应体、请求路径/方法和可选 Request ID；兼容 JSON、Problem JSON、纯文本与空响应，错误消息包含 HTTP 状态。
