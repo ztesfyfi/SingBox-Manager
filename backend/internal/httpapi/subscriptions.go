@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strings"
+	"strconv"
 	"context"
 	"time"
 
@@ -84,19 +85,21 @@ func(a *subscriptionAPI) serve(w http.ResponseWriter,r *http.Request){
 	if rateErr!=nil{http.Error(w,"subscription rate limiter unavailable",http.StatusServiceUnavailable);return}
 	if !allowed{http.Error(w,"subscription rate limit exceeded",http.StatusTooManyRequests);return}
 	var payload []byte
+	skippedEntries := 0
 	contentType:="text/plain; charset=utf-8"
 	filename:="subscription.txt"
 	switch record.Format {
 	case "v2ray-base64":
-		payload,err=subscription.BuildV2RayBase64(r.Context(),a.repo,a.manager)
+		payload,skippedEntries,err=subscription.BuildV2RayBase64WithReport(r.Context(),a.repo,a.manager)
 	case "clash-yaml":
-		payload,err=mihomo.BuildYAML(r.Context(),a.repo,a.manager)
+		payload,skippedEntries,err=mihomo.BuildYAMLWithReport(r.Context(),a.repo,a.manager)
 		contentType="application/yaml; charset=utf-8"
 		filename="mihomo.yaml"
 	default:
 		writeJSON(w,http.StatusNotImplemented,map[string]string{"error":"subscription format is not implemented"});return
 	}
-	if err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"no validated nodes are currently available"});return}
+	if skippedEntries > 0 { w.Header().Set("X-SingBox-Manager-Skipped-Entries", strconv.Itoa(skippedEntries)) }
+	if err!=nil{if skippedEntries > 0 { w.Header().Set("X-SingBox-Manager-Skipped-Entries", strconv.Itoa(skippedEntries)) };writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"no validated nodes are currently available"});return}
 	w.Header().Set("Content-Type",contentType)
 	w.Header().Set("Cache-Control","no-store")
 	w.Header().Set("Content-Disposition","inline; filename="+filename)
