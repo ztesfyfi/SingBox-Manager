@@ -63,6 +63,7 @@ func newWithKeyAndScanner(db *sql.DB,key []byte,scanner func(context.Context)([]
 	mux.Handle("GET /api/v1/subscriptions",auth.requireSession(http.HandlerFunc(subscriptionHandlers.list)))
 	mux.Handle("POST /api/v1/subscriptions",auth.requireSession(http.HandlerFunc(subscriptionHandlers.create)))
 	mux.Handle("POST /api/v1/subscriptions/{id}/rotate",auth.requireSession(http.HandlerFunc(subscriptionHandlers.rotate)))
+	mux.Handle("PUT /api/v1/subscriptions/{id}/entries",auth.requireSession(http.HandlerFunc(subscriptionHandlers.setEntries)))
 	mux.Handle("POST /api/v1/subscriptions/{id}/revoke",auth.requireSession(http.HandlerFunc(subscriptionHandlers.revoke)))
 	mux.HandleFunc("GET /sub/{token}",subscriptionHandlers.serve)
 	return securityHeaders(mux)
