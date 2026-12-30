@@ -24,7 +24,15 @@ func BuildYAML(ctx context.Context, repo *node.Repository, manager *singbox.Mana
 
 func BuildYAMLWithReport(ctx context.Context, repo *node.Repository, manager *singbox.Manager) ([]byte, int, error) {
 	if repo == nil || manager == nil { return nil, 0, fmt.Errorf("node repository and sing-box manager are required") }
-	entries, failures, err := subscription.ValidateEntries(ctx, repo, manager)
+	return BuildYAMLForEntries(ctx, repo, manager, nil)
+}
+
+func BuildYAMLForEntries(ctx context.Context, repo *node.Repository, manager *singbox.Manager, selectedIDs []string) ([]byte, int, error) {
+	if repo == nil || manager == nil { return nil, 0, fmt.Errorf("node repository and sing-box manager are required") }
+	var entries []subscription.ValidatedEntry
+	var failures []subscription.EntryFailure
+	var err error
+	if selectedIDs == nil { entries, failures, err = subscription.ValidateEntries(ctx, repo, manager) } else { entries, failures, err = subscription.ValidateSelectedEntries(ctx, repo, manager, selectedIDs) }
 	if err != nil { return nil, 0, err }
 	proxies := make([]map[string]any, 0, len(entries))
 	names := make([]string, 0, len(entries))
