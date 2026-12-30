@@ -33,6 +33,10 @@ type createSubscriptionRequest struct {
 	Format string `json:"format"`
 	ExpiresAt string `json:"expires_at"`
 }
+type subscriptionEntriesRequest struct {
+	Mode string `json:"mode"`
+	EntryIDs []string `json:"entry_ids"`
+}
 
 func(a *subscriptionAPI) list(w http.ResponseWriter,r *http.Request){
 	items,err:=a.store.List(r.Context());if err!=nil{writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to list subscriptions"});return}
@@ -59,6 +63,26 @@ func(a *subscriptionAPI) revoke(w http.ResponseWriter,r *http.Request){
 	id:=strings.TrimSpace(r.PathValue("id"))
 	if err:=a.store.Revoke(r.Context(),id);err!=nil{if err==sql.ErrNoRows{writeJSON(w,http.StatusNotFound,map[string]string{"error":"active subscription not found"});return};writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to revoke subscription"});return}
 	writeJSON(w,http.StatusOK,map[string]bool{"revoked":true})
+}
+
+
+func(a *subscriptionAPI) setEntries(w http.ResponseWriter,r *http.Request){
+	id:=strings.TrimSpace(r.PathValue("id"))
+	var q subscriptionEntriesRequest
+	if !decodeJSON(w,r,&q){return}
+	var err error
+	switch q.Mode {
+	case "all":
+		err=a.store.UseAllEntries(r.Context(),id)
+	case "selected":
+		err=a.store.SetEntries(r.Context(),id,q.EntryIDs)
+	default:
+		writeJSON(w,http.StatusBadRequest,map[string]string{"error":"mode must be all or selected"});return
+	}
+	if err!=nil { if err==sql.ErrNoRows { writeJSON(w,http.StatusNotFound,map[string]string{"error":"active subscription not found"});return };writeJSON(w,http.StatusBadRequest,map[string]string{"error":err.Error()});return }
+	record,err:=a.store.Get(r.Context(),id)
+	if err!=nil { writeJSON(w,http.StatusInternalServerError,map[string]string{"error":"unable to load updated subscription"});return }
+	writeJSON(w,http.StatusOK,map[string]any{"subscription":record})
 }
 
 func(a *subscriptionAPI) allowRequest(ctx context.Context,token string,now time.Time)(bool,error){
@@ -90,9 +114,9 @@ func(a *subscriptionAPI) serve(w http.ResponseWriter,r *http.Request){
 	filename:="subscription.txt"
 	switch record.Format {
 	case "v2ray-base64":
-		payload,skippedEntries,err=subscription.BuildV2RayBase64WithReport(r.Context(),a.repo,a.manager)
+		if record.EntriesMode=="selected" { payload,skippedEntries,err=subscription.BuildV2RayBase64ForEntries(r.Context(),a.repo,a.manager,record.SelectedEntryIDs) } else { payload,skippedEntries,err=subscription.BuildV2RayBase64WithReport(r.Context(),a.repo,a.manager) }
 	case "clash-yaml":
-		payload,skippedEntries,err=mihomo.BuildYAMLWithReport(r.Context(),a.repo,a.manager)
+		if record.EntriesMode=="selected" { payload,skippedEntries,err=mihomo.BuildYAMLForEntries(r.Context(),a.repo,a.manager,record.SelectedEntryIDs) } else { payload,skippedEntries,err=mihomo.BuildYAMLWithReport(r.Context(),a.repo,a.manager) }
 		contentType="application/yaml; charset=utf-8"
 		filename="mihomo.yaml"
 	default:
