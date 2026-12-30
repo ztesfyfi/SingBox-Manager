@@ -1,6 +1,9 @@
 package portscan
 
-import ("testing"; "errors")
+import (
+	"errors"
+	"testing"
+)
 
 func TestParseSSListeners(t *testing.T){
 	input:=`tcp LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("caddy",pid=120,fd=7))
