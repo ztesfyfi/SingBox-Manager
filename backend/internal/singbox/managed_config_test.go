@@ -72,3 +72,25 @@ func TestBuildManagedConfigRejectsEnabledInboundWithoutUsers(t *testing.T) {
 		t.Fatalf("expected empty inbound rejection, got %v", err)
 	}
 }
+
+func TestBuildManagedConfigAllowsDirectOnlyWhenNoInboundsExist(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	repo := node.NewRepositoryWithKey(db, make([]byte, 32))
+	encoded, err := BuildManagedConfig(context.Background(), repo)
+	if err != nil { t.Fatal(err) }
+	var root struct {
+		Inbounds []any `json:"inbounds"`
+		Outbounds []struct { Type string `json:"type"`; Tag string `json:"tag"` } `json:"outbounds"`
+		Route struct { Final string `json:"final"` } `json:"route"`
+	}
+	if err := json.Unmarshal(encoded, &root); err != nil { t.Fatal(err) }
+	if len(root.Inbounds) != 0 { t.Fatalf("expected no inbounds, got %d", len(root.Inbounds)) }
+	if len(root.Outbounds) != 1 || root.Outbounds[0].Type != "direct" || root.Outbounds[0].Tag != "direct" || root.Route.Final != "direct" {
+		t.Fatalf("unexpected direct-only config: %s", encoded)
+	}
+	if _, err := exec.LookPath("sing-box"); err == nil {
+		if output, checkErr := New().CheckConfig(context.Background(), encoded); checkErr != nil { t.Fatalf("sing-box rejected direct-only config: %v: %s", checkErr, output) }
+	}
+}
