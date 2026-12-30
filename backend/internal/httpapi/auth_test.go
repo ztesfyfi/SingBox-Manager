@@ -54,3 +54,29 @@ func TestRequireSessionDoesNotAuditReadOnlyRequests(t *testing.T) {
 	if err := db.QueryRow("SELECT COUNT(*) FROM audit_logs").Scan(&count); err != nil { t.Fatal(err) }
 	if count != 0 { t.Fatalf("read-only request generated %d audit rows", count) }
 }
+
+func TestLoginInvalidatesPreviousAdminSession(t *testing.T) {
+	db := testDB(t)
+	handler := New(db)
+	setup := perform(handler, http.MethodPost, "/api/auth/setup", `{"username":"owner","password":"another-long-test-password"}`, nil)
+	if setup.Code != http.StatusCreated { t.Fatalf("setup status=%d", setup.Code) }
+	first := perform(handler, http.MethodPost, "/api/auth/login", `{"username":"owner","password":"another-long-test-password"}`, nil)
+	if first.Code != http.StatusOK { t.Fatalf("first login status=%d", first.Code) }
+	firstCookie := first.Result().Cookies()[0]
+	second := perform(handler, http.MethodPost, "/api/auth/login", `{"username":"owner","password":"another-long-test-password"}`, nil)
+	if second.Code != http.StatusOK { t.Fatalf("second login status=%d", second.Code) }
+	oldSession := perform(handler, http.MethodGet, "/api/auth/me", "", firstCookie)
+	if oldSession.Code != http.StatusUnauthorized { t.Fatalf("old session status=%d, want 401", oldSession.Code) }
+	newSession := perform(handler, http.MethodGet, "/api/auth/me", "", second.Result().Cookies()[0])
+	if newSession.Code != http.StatusOK { t.Fatalf("new session status=%d, want 200", newSession.Code) }
+}
+
+func TestRecordFailurePrunesExpiredRows(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.Exec("INSERT INTO login_failures(ip,failure_count,window_until) VALUES('192.0.2.10',5,datetime('now','-1 hour'))"); err != nil { t.Fatal(err) }
+	auth := newAuthAPI(db)
+	if err := auth.recordFailure(t.Context(), "192.0.2.11"); err != nil { t.Fatal(err) }
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM login_failures WHERE ip='192.0.2.10'").Scan(&count); err != nil { t.Fatal(err) }
+	if count != 0 { t.Fatalf("expired failure row remains: %d", count) }
+}
