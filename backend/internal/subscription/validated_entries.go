@@ -32,17 +32,30 @@ func ValidateEntries(ctx context.Context, repo *node.Repository, manager *singbo
 	return validateEntries(ctx, repo, manager.CheckConfig)
 }
 
+// ValidateSelectedEntries validates only the ordered entry IDs assigned to a subscription.
+func ValidateSelectedEntries(ctx context.Context, repo *node.Repository, manager *singbox.Manager, entryIDs []string) ([]ValidatedEntry, []EntryFailure, error) {
+	if repo == nil || manager == nil { return nil, nil, fmt.Errorf("node repository and sing-box manager are required") }
+	return validateSelectedEntries(ctx, repo, manager.CheckConfig, entryIDs)
+}
+
 func validateEntries(ctx context.Context, repo *node.Repository, check configChecker) ([]ValidatedEntry, []EntryFailure, error) {
+	return validateSelectedEntries(ctx, repo, check, nil)
+}
+
+func validateSelectedEntries(ctx context.Context, repo *node.Repository, check configChecker, selectedIDs []string) ([]ValidatedEntry, []EntryFailure, error) {
 	inbounds, err := repo.ListInbounds(ctx)
 	if err != nil { return nil, nil, err }
 	byID := make(map[string]node.Inbound, len(inbounds))
 	for _, inbound := range inbounds { byID[inbound.ID] = inbound }
 	entries, err := repo.ListEntries(ctx)
 	if err != nil { return nil, nil, err }
+	selected := make(map[string]bool, len(selectedIDs))
+	for _, id := range selectedIDs { selected[id] = true }
 	valid := make([]ValidatedEntry, 0, len(entries))
 	failures := make([]EntryFailure, 0)
 	seenNames := make(map[string]bool)
 	for _, entry := range entries {
+		if selectedIDs != nil && !selected[entry.ID] { continue }
 		if !entry.Enabled { continue }
 		inbound, ok := byID[entry.InboundID]
 		if !ok || !inbound.Enabled { continue }
