@@ -30,6 +30,8 @@ interface SubscriptionRecord {
   format: 'v2ray-base64' | 'clash-yaml'
   enabled: boolean
   expires_at?: string
+  entries_mode?: 'all' | 'selected'
+  selected_entry_ids?: string[]
 }
 interface InboundRecord {
   id: string
@@ -60,6 +62,11 @@ const subscriptionsLoading = ref(false)
 const subscriptionName = ref('')
 const subscriptionFormat = ref<'v2ray-base64' | 'clash-yaml'>('v2ray-base64')
 const subscriptionBusy = ref(false)
+const selectionDialog = ref(false)
+const selectionBusy = ref(false)
+const selectionTarget = ref<SubscriptionRecord | null>(null)
+const selectionMode = ref<'all' | 'selected'>('all')
+const selectionDraft = ref<string[]>([])
 const issuedToken = ref('')
 const issuedURL = ref('')
 const inbounds = ref<InboundRecord[]>([])
@@ -234,7 +241,7 @@ function handlePageSelect(index: string) {
   activePage.value = index as PageState
   issuedToken.value = ''
   issuedURL.value = ''
-  if (activePage.value === 'subscriptions') void loadSubscriptions()
+  if (activePage.value === 'subscriptions') { void loadSubscriptions(); void loadNodes() }
   if (activePage.value === 'nodes' || activePage.value === 'generator') void loadNodes()
   if (activePage.value === 'generator') void loadGenerator()
 }
@@ -507,6 +514,44 @@ async function createSubscription() {
     ElMessage.error(error instanceof Error ? error.message : '创建订阅失败')
   } finally {
     subscriptionBusy.value = false
+  }
+}
+
+function openSubscriptionSelection(record: SubscriptionRecord) {
+  selectionTarget.value = record
+  selectionMode.value = record.entries_mode || 'all'
+  selectionDraft.value = record.entries_mode === 'selected'
+    ? [...(record.selected_entry_ids || [])]
+    : entries.value.filter(entry => entry.enabled).sort((a, b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id)).map(entry => entry.id)
+  selectionDialog.value = true
+}
+
+function moveSelectedEntry(id: string, delta: number) {
+  const index = selectionDraft.value.indexOf(id)
+  const next = index + delta
+  if (index < 0 || next < 0 || next >= selectionDraft.value.length) return
+  const updated = [...selectionDraft.value]
+  const [item] = updated.splice(index, 1)
+  updated.splice(next, 0, item)
+  selectionDraft.value = updated
+}
+
+async function saveSubscriptionSelection() {
+  if (!selectionTarget.value || selectionBusy.value) return
+  selectionBusy.value = true
+  try {
+    const result = await request('/api/v1/subscriptions/' + selectionTarget.value.id + '/entries', {
+      mode: selectionMode.value,
+      entry_ids: selectionMode.value === 'selected' ? selectionDraft.value : [],
+    }, 'PUT')
+    const updated = result.subscription as SubscriptionRecord
+    subscriptions.value = subscriptions.value.map(item => item.id === updated.id ? updated : item)
+    selectionDialog.value = false
+    ElMessage.success('订阅节点范围与顺序已保存')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存订阅节点选择失败')
+  } finally {
+    selectionBusy.value = false
   }
 }
 
@@ -793,6 +838,36 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
               </template>
             </el-alert>
           </el-card>
+          <el-dialog v-model="selectionDialog" title="订阅节点范围与排序" width="620px" destroy-on-close>
+            <template v-if="selectionTarget">
+              <el-radio-group v-model="selectionMode">
+                <el-radio value="all">动态包含全部启用节点</el-radio>
+                <el-radio value="selected">仅包含指定节点</el-radio>
+              </el-radio-group>
+              <template v-if="selectionMode === 'selected'">
+                <el-checkbox-group v-model="selectionDraft" class="selection-checks">
+                  <div v-for="entry in entries.filter(item => item.enabled)" :key="entry.id" class="selection-entry">
+                    <el-checkbox :value="entry.id">{{ entry.name }} · {{ entry.endpoint_host }}:{{ entry.endpoint_port }}</el-checkbox>
+                  </div>
+                </el-checkbox-group>
+                <div class="selection-order">
+                  <strong>订阅输出顺序</strong>
+                  <p v-if="selectionDraft.length === 0" class="action-note">尚未选择节点；保存后该订阅不会输出任何节点。</p>
+                  <div v-for="(id, index) in selectionDraft" :key="id" class="selection-entry">
+                    <span>{{ index + 1 }}. {{ entries.find(item => item.id === id)?.name || id }}</span>
+                    <span>
+                      <el-button link :disabled="index === 0" @click="moveSelectedEntry(id, -1)">上移</el-button>
+                      <el-button link :disabled="index === selectionDraft.length - 1" @click="moveSelectedEntry(id, 1)">下移</el-button>
+                    </span>
+                  </div>
+                </div>
+              </template>
+            </template>
+            <template #footer>
+              <el-button @click="selectionDialog = false">取消</el-button>
+              <el-button type="primary" :loading="selectionBusy" @click="saveSubscriptionSelection">保存</el-button>
+            </template>
+          </el-dialog>
           <el-card shadow="never" class="notice">
             <template #header>已创建的订阅</template>
             <el-table :data="subscriptions" v-loading="subscriptionsLoading" empty-text="尚未创建订阅">
@@ -802,6 +877,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
               <el-table-column label="过期时间" min-width="180"><template #default="scope">{{ scope.row.expires_at || '永不过期' }}</template></el-table-column>
               <el-table-column label="操作" min-width="190" fixed="right">
                 <template #default="scope">
+                  <el-button link type="primary" :disabled="!scope.row.enabled" @click="openSubscriptionSelection(scope.row)">节点范围</el-button>
                   <el-button link type="primary" :disabled="!scope.row.enabled" @click="rotateSubscription(scope.row.id)">轮换链接</el-button>
                   <el-button link type="danger" :disabled="!scope.row.enabled" @click="revokeSubscription(scope.row.id)">撤销</el-button>
                 </template>
