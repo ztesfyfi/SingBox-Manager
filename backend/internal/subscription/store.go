@@ -17,6 +17,8 @@ type Record struct {
 	Name string `json:"name"`
 	Format string `json:"format"`
 	Enabled bool `json:"enabled"`
+	EntriesMode string `json:"entries_mode"`
+	SelectedEntryIDs []string `json:"selected_entry_ids"`
 	ExpiresAt *string `json:"expires_at,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
@@ -61,14 +63,14 @@ func (s *Store) List(ctx context.Context) ([]Record,error) {
 	for rows.Next(){
 		var v Record;var enabled int;var expires sql.NullString
 		if err:=rows.Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt);err!=nil{return nil,err}
-		v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};items=append(items,v)
+		v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};if err:=s.loadSelection(ctx,&v);err!=nil{return nil,err};items=append(items,v)
 	}
 	return items,rows.Err()
 }
 
 func (s *Store) Get(ctx context.Context,id string) (Record,error) {
 	var v Record;var enabled int;var expires sql.NullString
-	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at FROM subscriptions WHERE id=?`,id).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt)
+	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions WHERE id=?`,id).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt)
 	if err!=nil{return v,err};v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};return v,nil
 }
 
@@ -76,7 +78,7 @@ func (s *Store) LookupToken(ctx context.Context,value string) (Record,error) {
 	sum:=sha256.Sum256([]byte(value))
 	hash:=hex.EncodeToString(sum[:])
 	var v Record;var enabled int;var expires sql.NullString
-	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at FROM subscriptions WHERE token_hash=? AND enabled=1 AND (expires_at IS NULL OR expires_at>CURRENT_TIMESTAMP)`,hash).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt)
+	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions WHERE token_hash=? AND enabled=1 AND (expires_at IS NULL OR expires_at>CURRENT_TIMESTAMP)`,hash).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt)
 	if err!=nil{return v,err};v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};return v,nil
 }
 
@@ -90,4 +92,50 @@ func (s *Store) Rotate(ctx context.Context,id string) (string,error) {
 func (s *Store) Revoke(ctx context.Context,id string) error {
 	result,err:=s.DB.ExecContext(ctx,`UPDATE subscriptions SET enabled=0,updated_at=CURRENT_TIMESTAMP WHERE id=? AND enabled=1`,id)
 	if err!=nil{return err};count,_:=result.RowsAffected();if count==0{return sql.ErrNoRows};return nil
+}
+
+
+// loadSelection loads explicit entry IDs in their configured order. "all" remains
+// backward compatible with subscriptions created before selection was introduced.
+func (s *Store) loadSelection(ctx context.Context, record *Record) error {
+	if record.EntriesMode == "" { record.EntriesMode = "all" }
+	record.SelectedEntryIDs = []string{}
+	if record.EntriesMode != "selected" { return nil }
+	rows, err := s.DB.QueryContext(ctx, `SELECT entry_id FROM subscription_entries WHERE subscription_id=? ORDER BY sort_order,entry_id`, record.ID)
+	if err != nil { return err }
+	defer rows.Close()
+	for rows.Next() { var id string; if err := rows.Scan(&id); err != nil { return err }; record.SelectedEntryIDs = append(record.SelectedEntryIDs,id) }
+	return rows.Err()
+}
+
+// SetEntries replaces a subscription's selected client entries atomically.
+// An empty selection is allowed but intentionally produces an unavailable subscription.
+func (s *Store) SetEntries(ctx context.Context, id string, entryIDs []string) error {
+	tx, err := s.DB.BeginTx(ctx,nil); if err != nil { return err }; defer tx.Rollback()
+	var exists int
+	if err=tx.QueryRowContext(ctx,`SELECT COUNT(*) FROM subscriptions WHERE id=? AND enabled=1`,id).Scan(&exists);err!=nil{return err}
+	if exists==0{return sql.ErrNoRows}
+	seen:=map[string]bool{}
+	for _,entryID:=range entryIDs {
+		entryID=strings.TrimSpace(entryID)
+		if entryID=="" || seen[entryID] { return fmt.Errorf("entry IDs must be non-empty and unique") }
+		seen[entryID]=true
+		var count int
+		if err=tx.QueryRowContext(ctx,`SELECT COUNT(*) FROM client_entries WHERE id=?`,entryID).Scan(&count);err!=nil{return err}
+		if count==0{return fmt.Errorf("client entry %q does not exist",entryID)}
+	}
+	if _,err=tx.ExecContext(ctx,`DELETE FROM subscription_entries WHERE subscription_id=?`,id);err!=nil{return err}
+	for index,entryID:=range entryIDs {
+		if _,err=tx.ExecContext(ctx,`INSERT INTO subscription_entries(subscription_id,entry_id,sort_order) VALUES(?,?,?)`,id,strings.TrimSpace(entryID),index);err!=nil{return err}
+	}
+	if _,err=tx.ExecContext(ctx,`UPDATE subscriptions SET entries_mode='selected',updated_at=CURRENT_TIMESTAMP WHERE id=?`,id);err!=nil{return err}
+	return tx.Commit()
+}
+
+// UseAllEntries restores dynamic inclusion of every enabled client entry.
+func (s *Store) UseAllEntries(ctx context.Context,id string) error {
+	result,err:=s.DB.ExecContext(ctx,`UPDATE subscriptions SET entries_mode='all',updated_at=CURRENT_TIMESTAMP WHERE id=? AND enabled=1`,id)
+	if err!=nil{return err};count,_:=result.RowsAffected();if count==0{return sql.ErrNoRows}
+	_,err=s.DB.ExecContext(ctx,`DELETE FROM subscription_entries WHERE subscription_id=?`,id)
+	return err
 }
