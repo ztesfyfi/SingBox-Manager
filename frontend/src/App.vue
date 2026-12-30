@@ -149,6 +149,10 @@ function startMetricsPolling() {
   if (metricsTimer === undefined) metricsTimer = window.setInterval(refreshMetrics, 10000)
 }
 
+class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly body: unknown) { super(message); this.name = 'ApiError' }
+}
+
 async function request(path: string, body?: unknown, method?: string): Promise<any> {
   const httpMethod = method || (body !== undefined ? 'POST' : 'GET')
   const response = await fetch(path, {
@@ -161,7 +165,7 @@ async function request(path: string, body?: unknown, method?: string): Promise<a
   const result = contentType.includes('application/json')
     ? await response.json().catch(() => ({}))
     : await response.text()
-  if (!response.ok) throw new Error(typeof result === 'object' ? result.error || '请求失败' : result || '请求失败')
+  if (!response.ok) throw new ApiError(typeof result === 'object' ? result.error || '请求失败' : result || '请求失败', response.status, result)
   return result
 }
 
@@ -220,10 +224,18 @@ async function applyManagedConfig() {
     await ElMessageBox.confirm('这将原子替换专用 sing-box 配置并重启 singbox-manager-core.service。不会操作 Hiddify。确认应用？', '应用 sing-box 配置', { type: 'warning', confirmButtonText: '确认应用' })
     managedBusy.value = true
     const result = await request('/api/v1/sing-box/managed/apply', { expected_active_sha256: preview.active_config_sha256, expected_candidate_sha256: preview.config_sha256 })
-    ElMessage.success(result.applied ? '配置已应用，核心服务健康检查通过' : '配置未应用')
+    ElMessage.success(result.applied ? '配置已应用，核心服务健康检查通过' : '配置未应用（阶段：' + (result.stage || '未知') + '）')
     managedPreview.value = null
     await refreshMetrics()
-  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error instanceof Error ? error.message : '配置应用失败') }
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      if (error instanceof ApiError && error.body && typeof error.body === 'object') {
+        const detail = error.body as { stage?: string; rolled_back?: boolean; backup_path?: string; error?: string }
+        const rollback = detail.rolled_back ? '；已回滚并恢复旧配置' : (detail.backup_path ? '；回滚未确认，请检查备份：' + detail.backup_path : '')
+        ElMessage.error((detail.error || error.message) + '（阶段：' + (detail.stage || '请求校验') + '）' + rollback)
+      } else ElMessage.error(error instanceof Error ? error.message : '配置应用失败')
+    }
+  }
   finally { managedBusy.value = false }
 }
 async function loadGenerator() {
@@ -372,13 +384,17 @@ async function saveEntry() {
     entryCreated = !editing
     if (!editing) {
       const credential = await request('/api/v1/client-entries/' + id + '/uuid', {})
+      let oneTimeUUID = String(credential.uuid || '')
       entryDialog.value = false
       editingEntryId.value = ''
       await loadNodes()
       try {
-        await ElMessageBox.alert('VLESS UUID：' + credential.uuid, '客户端凭据（仅显示本次）', { confirmButtonText: '我已保存' })
+        await ElMessageBox.alert('VLESS UUID：' + oneTimeUUID, '客户端凭据（仅显示本次）', { confirmButtonText: '我已保存' })
       } catch {
         // Closing the one-time credential dialog does not undo a successful create.
+      } finally {
+        oneTimeUUID = ''
+        credential.uuid = ''
       }
     } else {
       entryDialog.value = false
@@ -441,11 +457,14 @@ async function deleteInbound(id: string) {
     await loadNodes()
   } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error instanceof Error ? error.message : '删除失败') }
 }
+function clearIssuedCredentials() { issuedToken.value = ''; issuedURL.value = '' }
+
 async function createSubscription() {
   if (!subscriptionName.value.trim() || subscriptionBusy.value) return
   subscriptionBusy.value = true
   try {
     const result = await request('/api/v1/subscriptions', { name: subscriptionName.value.trim(), format: subscriptionFormat.value })
+    clearIssuedCredentials()
     issuedToken.value = result.token
     issuedURL.value = window.location.origin + result.url_path
     subscriptionName.value = ''
@@ -461,6 +480,7 @@ async function createSubscription() {
 async function rotateSubscription(id: string) {
   try {
     const result = await request('/api/v1/subscriptions/' + id + '/rotate', {})
+    clearIssuedCredentials()
     issuedToken.value = result.token
     issuedURL.value = window.location.origin + result.url_path
     ElMessage.success('订阅密钥已轮换，旧链接立即失效。')
@@ -733,7 +753,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
               </el-form-item>
               <el-form-item><el-button type="primary" :loading="subscriptionBusy" :disabled="!subscriptionName.trim()" @click="createSubscription">创建订阅</el-button></el-form-item>
             </el-form>
-            <el-alert v-if="issuedToken" type="success" :closable="false" show-icon title="新订阅密钥只显示一次，请立即复制保存。">
+            <el-alert v-if="issuedToken" type="success" :closable="true" show-icon title="新订阅密钥只显示一次，请立即复制保存；关闭此提示后将清除页面中的密钥。" @close="clearIssuedCredentials">
               <template #default>
                 <div class="issued-link"><div><strong>远程订阅地址</strong><el-input :model-value="issuedURL" readonly /></div><el-button @click="copyText(issuedURL)">复制链接</el-button></div>
                 <div class="issued-link"><div><strong>订阅密钥</strong><el-input :model-value="issuedToken" readonly /></div><el-button @click="copyText(issuedToken)">复制密钥</el-button></div>
