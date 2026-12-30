@@ -19,7 +19,14 @@ func BuildV2RayBase64(ctx context.Context, repo *node.Repository, manager *singb
 }
 
 func BuildV2RayBase64WithReport(ctx context.Context, repo *node.Repository, manager *singbox.Manager) ([]byte, int, error) {
-	entries, failures, err := ValidateEntries(ctx, repo, manager)
+	return BuildV2RayBase64ForEntries(ctx, repo, manager, nil)
+}
+
+func BuildV2RayBase64ForEntries(ctx context.Context, repo *node.Repository, manager *singbox.Manager, selectedIDs []string) ([]byte, int, error) {
+	var entries []ValidatedEntry
+	var failures []EntryFailure
+	var err error
+	if selectedIDs == nil { entries, failures, err = ValidateEntries(ctx, repo, manager) } else { entries, failures, err = ValidateSelectedEntries(ctx, repo, manager, selectedIDs) }
 	if err != nil { return nil, 0, err }
 	output, err := buildV2RayBase64(entries)
 	return output, len(failures), err
