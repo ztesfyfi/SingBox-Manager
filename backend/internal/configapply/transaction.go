@@ -19,6 +19,7 @@ type Activator interface { Activate(context.Context) error }
 type HealthChecker interface { Healthy(context.Context) error }
 
 type Result struct {
+	Stage string `json:"stage"`
 	PreviousSHA256 string `json:"previous_sha256"`
 	CurrentSHA256 string `json:"current_sha256"`
 	BackupPath string `json:"backup_path"`
@@ -31,6 +32,7 @@ type Transaction struct { mu sync.Mutex; Validator Validator; Activator Activato
 func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expectedSHA string)(Result,error){
 	t.mu.Lock();defer t.mu.Unlock()
 	var result Result
+	result.Stage = "preflight"
 	if t.Validator==nil||t.Activator==nil||t.Health==nil{return result,errors.New("config apply requires validator, activator and health checker")}
 	if len(candidate)==0{return result,errors.New("candidate config is empty")}
 	path=filepath.Clean(path)
@@ -39,7 +41,9 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	current,err:=os.ReadFile(path);if err!=nil{return result,fmt.Errorf("read active config: %w",err)}
 	oldHash:=digest(current);if expectedSHA==""||oldHash!=expectedSHA{return result,fmt.Errorf("active config changed since preview (expected %q, current %q)",expectedSHA,oldHash)}
 	result.PreviousSHA256=oldHash;result.CurrentSHA256=digest(candidate)
+	result.Stage = "validation"
 	if err=t.Validator.Validate(ctx,candidate);err!=nil{return result,fmt.Errorf("candidate config validation failed: %w",err)}
+	result.Stage = "backup"
 	dir:=filepath.Dir(path);base:=filepath.Base(path)
 	backup,err:=os.CreateTemp(dir,base+".backup-*");if err!=nil{return result,fmt.Errorf("create config backup: %w",err)}
 	result.BackupPath=backup.Name()
@@ -49,6 +53,7 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	if err=backup.Sync();err!=nil{backup.Close();os.Remove(result.BackupPath);return result,fmt.Errorf("sync config backup: %w",err)}
 	if err=backup.Close();err!=nil{os.Remove(result.BackupPath);return result,fmt.Errorf("close config backup: %w",err)}
 	if err=verifyFile(result.BackupPath,current);err!=nil{return result,fmt.Errorf("verify config backup: %w",err)}
+	result.Stage = "candidate_write"
 	temp,err:=os.CreateTemp(dir,base+".candidate-*");if err!=nil{return result,fmt.Errorf("create candidate config: %w",err)}
 	tempPath:=temp.Name();defer os.Remove(tempPath)
 	mode:=info.Mode().Perm()&0777
@@ -62,14 +67,19 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	if err=ctx.Err();err!=nil{return result,fmt.Errorf("config apply cancelled before replacement: %w",err)}
 	latest,err:=os.ReadFile(path);if err!=nil{return result,fmt.Errorf("recheck active config before replace: %w",err)}
 	if digest(latest)!=oldHash{return result,errors.New("active config changed during apply; refusing to overwrite external update")}
+	result.Stage = "replace"
 	if err=os.Rename(tempPath,path);err!=nil{return result,fmt.Errorf("atomically replace active config: %w",err)}
 	if err=syncDir(dir);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,info,fmt.Errorf("sync config directory: %w",err));return rolled,rollbackErr}
+	result.Stage = "activate"
 	if err=t.Activator.Activate(ctx);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,info,fmt.Errorf("activate updated service: %w",err));return rolled,rollbackErr}
+	result.Stage = "health_check"
 	if err=t.Health.Healthy(ctx);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,info,fmt.Errorf("service health check failed: %w",err));return rolled,rollbackErr}
+	result.Stage = "applied"
 	result.AppliedAt=time.Now().UTC();return result,nil
 }
 
 func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result Result,originalInfo os.FileInfo,cause error)(Result,error){
+	result.Stage = "rollback_restore"
 	rollbackCtx,cancel:=context.WithTimeout(context.WithoutCancel(ctx),20*time.Second);defer cancel()
 	dir:=filepath.Dir(path);src,err:=os.Open(backupPath);if err!=nil{return result,fmt.Errorf("%v; rollback failed opening backup: %w",cause,err)};defer src.Close()
 	temp,err:=os.CreateTemp(dir,filepath.Base(path)+".rollback-*");if err!=nil{return result,fmt.Errorf("%v; rollback failed creating temp file: %w",cause,err)}
@@ -87,8 +97,11 @@ func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result R
 	if err=os.Rename(tmp,path);err!=nil{return result,fmt.Errorf("%v; rollback failed replacing active config: %w",cause,err)}
 	if err=syncDir(dir);err!=nil{return result,fmt.Errorf("%v; rollback failed syncing directory: %w",cause,err)}
 	result.RolledBack=true
+	result.Stage = "rollback_activate"
 	if err=t.Activator.Activate(rollbackCtx);err!=nil{return result,fmt.Errorf("%v; rollback restored file but service activation failed: %w",cause,err)}
+	result.Stage = "rollback_health_check"
 	if err=t.Health.Healthy(rollbackCtx);err!=nil{return result,fmt.Errorf("%v; rollback restored file but service health failed: %w",cause,err)}
+	result.Stage = "rolled_back"
 	return result,cause
 }
 
