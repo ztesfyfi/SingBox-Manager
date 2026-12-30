@@ -29,13 +29,25 @@ func Scan(ctx context.Context)([]Listener,error){
 	if err!=nil{return nil,fmt.Errorf("scan system listeners: %w: %s",err,strings.TrimSpace(string(out)))}
 	listeners, err := Parse(string(out))
 	if err != nil { return nil, err }
-	for i := range listeners {
-		if listeners[i].PID <= 0 { continue }
-		if data, readErr := os.ReadFile(filepath.Join("/proc", strconv.Itoa(listeners[i].PID), "cgroup")); readErr == nil && belongsToCoreUnit(string(data)) {
-			listeners[i].Unit = "singbox-manager-core.service"
+	return annotateOwnership(listeners, func(pid int) ([]byte, error) {
+		return os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cgroup"))
+	}), nil
+}
+
+// annotateOwnership only marks a socket as manager-owned when the kernel cgroup
+// file proves the exact dedicated unit. Missing PID, permission errors, exited
+// processes and malformed cgroup data remain unowned and therefore conflict.
+func annotateOwnership(listeners []Listener, readCgroup func(int) ([]byte, error)) []Listener {
+	annotated := append([]Listener(nil), listeners...)
+	for i := range annotated {
+		if annotated[i].PID <= 0 { continue }
+		data, err := readCgroup(annotated[i].PID)
+		if err != nil { continue }
+		if belongsToCoreUnit(string(data)) {
+			annotated[i].Unit = "singbox-manager-core.service"
 		}
 	}
-	return listeners, nil
+	return annotated
 }
 
 func Parse(output string)([]Listener,error){
