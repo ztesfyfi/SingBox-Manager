@@ -19,8 +19,8 @@ func New(db *sql.DB)http.Handler{return NewWithKey(db,nil)}
 func NewWithKey(db *sql.DB,key []byte)http.Handler{return newWithKeyAndScanner(db,key,portscan.Scan)}
 func newWithKeyAndScanner(db *sql.DB,key []byte,scanner func(context.Context)([]portscan.Listener,error))http.Handler{
 	repo:=node.NewRepositoryWithKey(db,key)
-\tauth:=newAuthAPI(db)
-\ta:=&API{db:db,singbox:singbox.New(),nodes:repo,scanListeners:scanner}
+	auth:=newAuthAPI(db)
+	a:=&API{db:db,singbox:singbox.New(),nodes:repo,scanListeners:scanner}
 	configPath:=os.Getenv("SINGBOX_MANAGER_CORE_CONFIG")
 	if configPath=="" { configPath="/etc/singbox-manager/sing-box.json" }
 	coreRuntime:=configapply.NewSystemdRuntime(configPath)
