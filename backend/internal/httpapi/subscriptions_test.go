@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
+
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/portscan"
 )
 
@@ -31,6 +33,11 @@ func TestRemoteV2RaySubscriptionCreateRotateAndRevoke(t *testing.T) {
 	if entry.Code!=http.StatusOK{t.Fatalf("entry=%d %s",entry.Code,entry.Body.String())}
 	uuid:=perform(handler,http.MethodPost,"/api/v1/client-entries/sub-entry/uuid",`{}`,cookie)
 	if uuid.Code!=http.StatusCreated{t.Fatalf("uuid=%d %s",uuid.Code,uuid.Body.String())}
+	// A corrupt second entry must not invalidate feeds containing the healthy node.
+	repo := node.NewRepositoryWithKey(db, []byte("0123456789abcdef0123456789abcdef"))
+	badEntry := node.ClientEntry{ID:"sub-entry-bad",InboundID:"sub-tls",Name:"Broken TLS Node",EndpointHost:"broken.example.com",EndpointPort:18501,Protocol:"vless",Transport:"tcp",Security:"tls",TemplateID:"vless-tls-tcp",Fingerprint:"sub-entry-bad-fp",Enabled:true}
+	if err := repo.SaveEntry(context.Background(), badEntry); err != nil { t.Fatal(err) }
+	if err := repo.SaveEntrySecret(context.Background(), badEntry.ID, map[string]string{"uuid":"not-a-uuid"}); err != nil { t.Fatal(err) }
 	created:=perform(handler,http.MethodPost,"/api/v1/subscriptions",`{"name":"V2Ray phones","format":"v2ray-base64"}`,cookie)
 	if created.Code!=http.StatusCreated{t.Fatalf("create subscription=%d %s",created.Code,created.Body.String())}
 	var response struct{Token string `json:"token"`;URLPath string `json:"url_path"`}
@@ -41,6 +48,7 @@ func TestRemoteV2RaySubscriptionCreateRotateAndRevoke(t *testing.T) {
 	if strings.Contains(storedHash,response.Token){t.Fatal("subscription token was stored in plaintext")}
 	feed:=perform(handler,http.MethodGet,response.URLPath,"",nil)
 	if feed.Code!=http.StatusOK{t.Fatalf("public feed=%d %s",feed.Code,feed.Body.String())}
+	if feed.Header().Get("X-SingBox-Manager-Skipped-Entries")!="1" { t.Fatalf("skipped entry header=%q", feed.Header().Get("X-SingBox-Manager-Skipped-Entries")) }
 	decoded,err:=base64.StdEncoding.DecodeString(strings.TrimSpace(feed.Body.String()));if err!=nil{t.Fatal(err)}
 	if !strings.Contains(string(decoded),"vless://")||!strings.Contains(string(decoded),"security=tls")||!strings.Contains(string(decoded),"edge.example.com"){t.Fatalf("unexpected V2Ray feed: %s",decoded)}
 	listed:=perform(handler,http.MethodGet,"/api/v1/subscriptions","",cookie)
@@ -60,6 +68,7 @@ func TestRemoteV2RaySubscriptionCreateRotateAndRevoke(t *testing.T) {
 	if err:=json.Unmarshal(clashCreated.Body.Bytes(),&clashResponse);err!=nil{t.Fatal(err)}
 	clashFeed:=perform(handler,http.MethodGet,clashResponse.URLPath,"",nil)
 	if clashFeed.Code!=http.StatusOK{t.Fatalf("Mihomo feed=%d %s",clashFeed.Code,clashFeed.Body.String())}
+	if clashFeed.Header().Get("X-SingBox-Manager-Skipped-Entries")!="1" { t.Fatalf("Mihomo skipped entry header=%q", clashFeed.Header().Get("X-SingBox-Manager-Skipped-Entries")) }
 	if !strings.Contains(clashFeed.Header().Get("Content-Type"),"application/yaml")||!containsAll(clashFeed.Body.String(),"proxies:","type: vless","dns:","GEOSITE,private,DIRECT"){t.Fatalf("unexpected Mihomo YAML feed: %s",clashFeed.Body.String())}
 
 	revoked:=perform(handler,http.MethodPost,"/api/v1/subscriptions/"+mustSubscriptionID(t,created.Body.Bytes())+"/revoke",`{}`,cookie)
