@@ -140,6 +140,10 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expires := time.Now().UTC().Add(sessionLifetime)
+	if _, err := a.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE admin_id=?", id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法更新管理员会话"})
+		return
+	}
 	_, _ = a.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE julianday(expires_at)<=julianday('now')")
 	// Store an explicit RFC3339 value. SQLite's julianday() parses this consistently,
 	// unlike relying on driver-specific time.Time serialization.
@@ -256,6 +260,7 @@ func (a *authAPI) locked(ctx context.Context, ip string) (bool, error) {
 }
 
 func (a *authAPI) recordFailure(ctx context.Context, ip string) error {
+	if _, err := a.db.ExecContext(ctx, "DELETE FROM login_failures WHERE julianday(window_until) <= julianday('now')"); err != nil { return err }
 	_, err := a.db.ExecContext(ctx, `
 		INSERT INTO login_failures(ip, failure_count, window_until)
 		VALUES(?, 1, datetime('now', '+15 minutes'))
