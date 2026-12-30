@@ -57,12 +57,12 @@ func (s *Store) Create(ctx context.Context,name,format string,expiresAt *time.Ti
 }
 
 func (s *Store) List(ctx context.Context) ([]Record,error) {
-	rows,err:=s.DB.QueryContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at FROM subscriptions ORDER BY created_at,id`)
+	rows,err:=s.DB.QueryContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions ORDER BY created_at,id`)
 	if err!=nil{return nil,err};defer rows.Close()
 	items:=make([]Record,0)
 	for rows.Next(){
 		var v Record;var enabled int;var expires sql.NullString
-		if err:=rows.Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt);err!=nil{return nil,err}
+		if err:=rows.Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt,&v.EntriesMode);err!=nil{return nil,err}
 		v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};if err:=s.loadSelection(ctx,&v);err!=nil{return nil,err};items=append(items,v)
 	}
 	return items,rows.Err()
@@ -71,7 +71,7 @@ func (s *Store) List(ctx context.Context) ([]Record,error) {
 func (s *Store) Get(ctx context.Context,id string) (Record,error) {
 	var v Record;var enabled int;var expires sql.NullString
 	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions WHERE id=?`,id).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt)
-	if err!=nil{return v,err};v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};return v,nil
+	if err!=nil{return v,err};v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};if err:=s.loadSelection(ctx,&v);err!=nil{return v,err};return v,nil
 }
 
 func (s *Store) LookupToken(ctx context.Context,value string) (Record,error) {
