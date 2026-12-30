@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -75,7 +76,7 @@ func TestRecordFailurePrunesExpiredRows(t *testing.T) {
 	db := testDB(t)
 	if _, err := db.Exec("INSERT INTO login_failures(ip,failure_count,window_until) VALUES('192.0.2.10',5,datetime('now','-1 hour'))"); err != nil { t.Fatal(err) }
 	auth := newAuthAPI(db)
-	if err := auth.recordFailure(t.Context(), "192.0.2.11"); err != nil { t.Fatal(err) }
+	if err := auth.recordFailure(context.Background(), "192.0.2.11"); err != nil { t.Fatal(err) }
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM login_failures WHERE ip='192.0.2.10'").Scan(&count); err != nil { t.Fatal(err) }
 	if count != 0 { t.Fatalf("expired failure row remains: %d", count) }
