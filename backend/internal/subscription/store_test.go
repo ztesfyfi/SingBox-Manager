@@ -73,6 +73,19 @@ func TestValidateEntriesSkipsOnlyEntryWithInvalidUUID(t *testing.T) {
 	if len(valid)!=1 || valid[0].Entry.ID!="entry-good" { t.Fatalf("valid entries=%+v", valid) }
 	if len(failures)!=1 || failures[0].EntryID!="entry-bad" { t.Fatalf("failures=%+v", failures) }
 	if checkCalls!=1 { t.Fatalf("sing-box checker calls=%d, want 1", checkCalls) }
+	selected, selectedFailures, err := validateSelectedEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) {
+		return "valid", nil
+	}, []string{"entry-good"})
+	if err != nil { t.Fatal(err) }
+	if len(selected)!=1 || selected[0].Entry.ID!="entry-good" || len(selectedFailures)!=0 {
+		t.Fatalf("selected subscription entries=%+v failures=%+v", selected, selectedFailures)
+	}
+	empty, _, err := validateSelectedEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) {
+		t.Fatal("checker must not run for an empty selection")
+		return "", nil
+	}, []string{})
+	if err != nil { t.Fatal(err) }
+	if len(empty)!=0 { t.Fatalf("empty selection unexpectedly included nodes: %+v", empty) }
 }
 
 func TestBuildV2RayBase64FromValidatedEntries(t *testing.T) {
