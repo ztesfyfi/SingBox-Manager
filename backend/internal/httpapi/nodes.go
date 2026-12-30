@@ -19,7 +19,7 @@ import (
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
 )
 
-type nodeAPI struct { repo *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error); configPath string; applyTransaction *configapply.Transaction }
+type nodeAPI struct { repo *node.Repository; scanListeners func(context.Context)([]portscan.Listener,error); configPath string; applyTransaction *configapply.Transaction; auditApply func(*http.Request,string,string,string) }
 type inboundRequest struct { ID string `json:"id"`; ExpectedConfigVersion int64 `json:"expected_config_version"`; Name string `json:"name"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; ListenAddress string `json:"listen_address"`; ListenPort uint16 `json:"listen_port"`; IPv6Only bool `json:"ipv6_only"`; Enabled bool `json:"enabled"` }
 type entryRequest struct { ID string `json:"id"`; InboundID string `json:"inbound_id"`; Name string `json:"name"`; EndpointHost string `json:"endpoint_host"`; EndpointPort uint16 `json:"endpoint_port"`; Protocol string `json:"protocol"`; Transport string `json:"transport"`; Security string `json:"security"`; TemplateID string `json:"template_id"`; Fingerprint string `json:"fingerprint"`; Enabled bool `json:"enabled"`; SortOrder int `json:"sort_order"`; CategoryTags []string `json:"category_tags"` }
 type realityCredentialRequest struct { HandshakeServer string `json:"handshake_server"`; HandshakePort uint16 `json:"handshake_port"`; Reset bool `json:"reset"` }
@@ -146,6 +146,9 @@ type applyManagedConfigRequest struct {
 // applyManagedConfig is an explicit, authenticated action. It can only replace
 // the dedicated manager config and restart singbox-manager-core.service.
 func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
+\tauditResult := "failure"
+\tauditResourceID := "unavailable"
+\tdefer func() { if a.auditApply != nil { a.auditApply(r, "config.apply", auditResult, auditResourceID) } }()
 	if strings.TrimSpace(a.configPath) == "" {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"managed sing-box config path is not configured"})
 		return
@@ -183,7 +186,8 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	candidateSum := sha256.Sum256(candidate)
-	if hex.EncodeToString(candidateSum[:]) != q.ExpectedCandidateSHA256 {
+\tauditResourceID = hex.EncodeToString(candidateSum[:])
+	if auditResourceID != q.ExpectedCandidateSHA256 {
 		writeJSON(w, http.StatusConflict, map[string]string{"error":"managed data changed after preview; preview again before applying"})
 		return
 	}
@@ -193,11 +197,13 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := a.applyTransaction.Apply(r.Context(), filepath.Clean(a.configPath), candidate, q.ExpectedActiveSHA256)
 	if err != nil {
+\t\tif result.RolledBack { auditResult = "rollback_success" } else if result.BackupPath != "" { auditResult = "rollback_failed" }
 		status := http.StatusConflict
 		if result.RolledBack { status = http.StatusServiceUnavailable }
 		writeJSON(w, status, map[string]any{"applied":false,"rolled_back":result.RolledBack,"error":err.Error(),"backup_path":result.BackupPath})
 		return
 	}
+\tauditResult = "success"
 	writeJSON(w, http.StatusOK, map[string]any{"applied":true,"result":result})
 }
 
