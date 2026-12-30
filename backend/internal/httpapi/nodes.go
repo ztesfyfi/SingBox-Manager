@@ -200,11 +200,11 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 		if result.RolledBack { auditResult = "rollback_success" } else if result.BackupPath != "" { auditResult = "rollback_failed" }
 		status := http.StatusConflict
 		if result.RolledBack { status = http.StatusServiceUnavailable }
-		writeJSON(w, status, map[string]any{"applied":false,"rolled_back":result.RolledBack,"error":err.Error(),"backup_path":result.BackupPath})
+		writeJSON(w, status, map[string]any{"applied":false,"rolled_back":result.RolledBack,"stage":result.Stage,"backup_path":result.BackupPath,"error":err.Error(),"result":result})
 		return
 	}
 	auditResult = "success"
-	writeJSON(w, http.StatusOK, map[string]any{"applied":true,"result":result})
+	writeJSON(w, http.StatusOK, map[string]any{"applied":true,"rolled_back":false,"stage":result.Stage,"backup_path":result.BackupPath,"result":result})
 }
 
  
