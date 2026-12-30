@@ -16,6 +16,8 @@ type Status struct {
 	Version string `json:"version,omitempty"`
 	Service string `json:"service"`
 	Config string `json:"config,omitempty"`
+	ManagedService string `json:"managed_service"`
+	ManagedConfig string `json:"managed_config,omitempty"`
 	Message string `json:"message,omitempty"`
 }
 type Manager struct{}
@@ -26,9 +28,13 @@ func(m *Manager)Status(ctx context.Context)Status{
 	out:=Status{Service:"unknown"};binary,err:=exec.LookPath("sing-box")
 	if err!=nil{out.Message="PATH 中未找到 sing-box 可执行文件"}else{out.Installed=true;out.Binary=binary;vctx,cancel:=context.WithTimeout(ctx,3*time.Second);defer cancel();if b,e:=exec.CommandContext(vctx,binary,"version").CombinedOutput();e==nil{out.Version=strings.TrimSpace(string(b))}else{out.Message="已找到 sing-box，但无法读取版本信息"}}
 	sctx,cancelService:=context.WithTimeout(ctx,3*time.Second);defer cancelService()
-	if systemctl,err:=exec.LookPath("systemctl");err==nil{if b,e:=exec.CommandContext(sctx,systemctl,"is-active","sing-box").CombinedOutput();e==nil{out.Service=strings.TrimSpace(string(b))}else{state:=strings.TrimSpace(string(b));if state==""{state="inactive"};out.Service=state}}else{out.Service="systemd unavailable"}
+	out.Service = serviceState(sctx, "sing-box.service")
+	out.ManagedService = serviceState(sctx, "singbox-manager-core.service")
 	for _,candidate:=range []string{"/etc/sing-box/config.json","/usr/local/etc/sing-box/config.json"}{if info,e:=os.Stat(candidate);e==nil&&!info.IsDir(){out.Config=filepath.Clean(candidate);break}}
-	if out.Config==""&&out.Installed&&out.Message==""{out.Message="未在默认路径发现配置文件"};return out
+	managedConfig := strings.TrimSpace(os.Getenv("SINGBOX_MANAGER_CORE_CONFIG"))
+	if managedConfig == "" { managedConfig = "/etc/singbox-manager/sing-box.json" }
+	if info,e:=os.Stat(managedConfig);e==nil&&!info.IsDir(){out.ManagedConfig=filepath.Clean(managedConfig)}
+	if out.Config==""&&out.Installed&&out.Message==""{out.Message="未在系统 sing-box 默认路径发现配置文件"};return out
 }
 func(m *Manager)Check(ctx context.Context)(string,error){
 	s:=m.Status(ctx);if !s.Installed{return "sing-box 未安装",os.ErrNotExist};if s.Config==""{return "未找到 sing-box 配置文件",os.ErrNotExist}
@@ -48,4 +54,13 @@ func(m *Manager)CheckConfig(ctx context.Context,config []byte)(string,error){
 	c,cancel:=context.WithTimeout(ctx,15*time.Second);defer cancel()
 	out,err:=exec.CommandContext(c,binary,"check","-c",path).CombinedOutput()
 	return strings.TrimSpace(string(out)),err
+}
+
+func serviceState(ctx context.Context, unit string) string {
+	systemctl, err := exec.LookPath("systemctl")
+	if err != nil { return "systemd unavailable" }
+	out, err := exec.CommandContext(ctx, systemctl, "is-active", unit).CombinedOutput()
+	state := strings.TrimSpace(string(out))
+	if err != nil && state == "" { return "inactive" }
+	return state
 }
