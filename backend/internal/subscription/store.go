@@ -58,14 +58,23 @@ func (s *Store) Create(ctx context.Context,name,format string,expiresAt *time.Ti
 
 func (s *Store) List(ctx context.Context) ([]Record,error) {
 	rows,err:=s.DB.QueryContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions ORDER BY created_at,id`)
-	if err!=nil{return nil,err};defer rows.Close()
+	if err!=nil{return nil,err}
 	items:=make([]Record,0)
 	for rows.Next(){
 		var v Record;var enabled int;var expires sql.NullString
-		if err:=rows.Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt,&v.EntriesMode);err!=nil{return nil,err}
-		v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};if err:=s.loadSelection(ctx,&v);err!=nil{return nil,err};items=append(items,v)
+		if err:=rows.Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt,&v.EntriesMode);err!=nil{rows.Close();return nil,err}
+		v.Enabled=enabled==1
+		if expires.Valid{v.ExpiresAt=&expires.String}
+		items=append(items,v)
 	}
-	return items,rows.Err()
+	if err:=rows.Err();err!=nil{rows.Close();return nil,err}
+	if err:=rows.Close();err!=nil{return nil,err}
+	// Load child rows only after closing the parent cursor. The SQLite pool is
+	// intentionally single-connection, so nested queries while iterating would deadlock.
+	for index:=range items {
+		if err:=s.loadSelection(ctx,&items[index]);err!=nil{return nil,err}
+	}
+	return items,nil
 }
 
 func (s *Store) Get(ctx context.Context,id string) (Record,error) {
