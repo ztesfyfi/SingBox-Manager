@@ -2,6 +2,7 @@ package subscription
 
 import (
 	"context"
+	"encoding/base64"
 	"database/sql"
 	"path/filepath"
 	"strings"
