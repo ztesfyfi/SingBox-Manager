@@ -39,6 +39,7 @@ func newWithKeyAndScanner(db *sql.DB,key []byte,scanner func(context.Context)([]
 	mux.Handle("GET /api/v1/system/listeners",auth.requireSession(http.HandlerFunc(a.systemListeners)))
 	mux.Handle("GET /api/v1/sing-box/status",auth.requireSession(http.HandlerFunc(a.singBoxStatus)))
 	mux.Handle("POST /api/v1/sing-box/check",auth.requireSession(http.HandlerFunc(a.singBoxCheck)))
+\tmux.Handle("POST /api/v1/sing-box/managed/check",auth.requireSession(http.HandlerFunc(a.managedSingBoxCheck)))
 	mux.Handle("POST /api/v1/sing-box/managed/preview",auth.requireSession(http.HandlerFunc(nodeHandlers.previewManagedConfig)))
 	mux.Handle("POST /api/v1/sing-box/managed/apply",auth.requireSession(http.HandlerFunc(nodeHandlers.applyManagedConfig)))
 	mux.Handle("POST /api/v1/sing-box/reality/check",auth.requireSession(http.HandlerFunc(a.checkGeneratedRealityConfig)))
@@ -74,3 +75,9 @@ func(a *API)systemMetrics(w http.ResponseWriter,r *http.Request){writeJSON(w,htt
 func(a *API)systemInfo(w http.ResponseWriter,r *http.Request){writeJSON(w,http.StatusOK,map[string]any{"app":"SingBox-Manager","version":"0.1.0-dev","sing_box":a.singbox.Status(r.Context())})}
 func writeJSON(w http.ResponseWriter,status int,value any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(value)}
 func securityHeaders(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("X-Frame-Options","DENY");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("Cache-Control","no-store");next.ServeHTTP(w,r)})}
+
+func (a *API) managedSingBoxCheck(w http.ResponseWriter, r *http.Request) {
+\toutput, err := a.singbox.CheckManaged(r.Context())
+\tif err != nil { writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"valid":false,"output":output,"error":err.Error()}); return }
+\twriteJSON(w, http.StatusOK, map[string]any{"valid":true,"output":output})
+}
