@@ -85,7 +85,7 @@ const generatorSettingsBusy = ref(false)
 
 const networkRates = ref({ rxBytesPerSecond: 0, txBytesPerSecond: 0 })
 let previousNetwork: { rx: number; tx: number; at: number } | undefined
-const singBoxStatus = ref<{installed:boolean;version?:string;service:string;config?:string;message?:string}>({installed:false,service:'检测中'})
+const singBoxStatus = ref<{installed:boolean;version?:string;service:string;config?:string;message?:string;managed_service?:string;managed_config?:string}>({installed:false,service:'检测中'})
 const checkingConfig = ref(false)
 let metricsTimer: number | undefined
 
@@ -126,6 +126,19 @@ async function checkSingBoxConfig() {
     ElMessage.success(result.output || '配置检查通过')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '配置检查失败')
+  } finally {
+    checkingConfig.value = false
+  }
+}
+
+async function checkManagedSingBoxConfig() {
+  if (checkingConfig.value) return
+  checkingConfig.value = true
+  try {
+    const result = await request('/api/v1/sing-box/managed/check', {})
+    ElMessage.success(result.output || '管理器专属配置检查通过')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '管理器专属配置检查失败')
   } finally {
     checkingConfig.value = false
   }
@@ -645,7 +658,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
           <el-col :xs="24" :sm="12" :lg="6">
             <el-card shadow="never" class="metric">
               <div class="metric-label">sing-box</div><div class="metric-value" :class="{ muted: !singBoxStatus.installed }">{{ singBoxStatus.installed ? '已安装' : '未检测到' }}</div>
-              <div class="metric-note">{{ singBoxStatus.version || singBoxStatus.message || singBoxStatus.service }}</div>
+              <div class="metric-note">{{ singBoxStatus.version || singBoxStatus.message || 'sing-box binary' }}<br>系统服务：{{ singBoxStatus.service }}<br>管理器核心：{{ singBoxStatus.managed_service || '未知' }}</div>
             </el-card>
           </el-col>
         </el-row>
@@ -653,7 +666,8 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
           <template #header>安全提示</template>
           当前版本已启用管理员登录。部署时请保持后端仅监听 127.0.0.1，并通过 HTTPS 反向代理访问。网络速度根据主机网卡累计计数计算，不代表 sing-box 节点流量。sing-box 检测和配置检查为只读操作，不会启动、停止或修改现有服务。
         </el-card>
-        <div class="action-row"><el-button type="primary" plain :loading="checkingConfig" :disabled="!singBoxStatus.installed || !singBoxStatus.config" @click="checkSingBoxConfig">检查 sing-box 配置</el-button><span class="action-note">{{ singBoxStatus.config || '未发现默认配置文件' }}</span></div>
+        <div class="action-row"><el-button type="primary" plain :loading="checkingConfig" :disabled="!singBoxStatus.installed || !singBoxStatus.config" @click="checkSingBoxConfig">检查系统 sing-box 配置</el-button><span class="action-note">{{ singBoxStatus.config || '未发现系统默认配置文件' }}</span></div>
+        <div class="action-row"><el-button type="primary" plain :loading="checkingConfig" :disabled="!singBoxStatus.installed || !singBoxStatus.managed_config" @click="checkManagedSingBoxConfig">检查管理器专属配置</el-button><span class="action-note">{{ singBoxStatus.managed_config || '未发现 /etc/singbox-manager/sing-box.json' }}</span></div>
 
         </template>
 
