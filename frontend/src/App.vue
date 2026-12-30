@@ -150,11 +150,32 @@ function startMetricsPolling() {
 }
 
 class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly body: unknown) { super(message); this.name = 'ApiError' }
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: unknown,
+    readonly path: string,
+    readonly method: string,
+    readonly requestId?: string,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+function apiErrorMessage(payload: unknown): string {
+  if (typeof payload === 'string') return payload.trim() || '请求失败'
+  if (payload && typeof payload === 'object') {
+    const value = payload as { error?: unknown; message?: unknown; detail?: unknown }
+    for (const candidate of [value.error, value.message, value.detail]) {
+      if (typeof candidate === 'string' && candidate.trim()) return candidate
+    }
+  }
+  return '请求失败'
 }
 
 async function request(path: string, body?: unknown, method?: string): Promise<any> {
-  const httpMethod = method || (body !== undefined ? 'POST' : 'GET')
+  const httpMethod = (method || (body !== undefined ? 'POST' : 'GET')).toUpperCase()
   const response = await fetch(path, {
     method: httpMethod,
     credentials: 'include',
@@ -162,10 +183,22 @@ async function request(path: string, body?: unknown, method?: string): Promise<a
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   const contentType = response.headers.get('content-type') || ''
-  const result = contentType.includes('application/json')
-    ? await response.json().catch(() => ({}))
-    : await response.text()
-  if (!response.ok) throw new ApiError(typeof result === 'object' ? result.error || '请求失败' : result || '请求失败', response.status, result)
+  const raw = await response.text()
+  let result: any = raw
+  if (raw && (contentType.includes('application/json') || contentType.includes('+json'))) {
+    try { result = JSON.parse(raw) } catch { result = { error: '服务器返回了无效 JSON 响应', raw } }
+  } else if (!raw) {
+    result = {}
+  }
+  if (!response.ok) {
+    const requestId = response.headers.get('x-request-id') || undefined
+    throw new ApiError(apiErrorMessage(result) + ' (HTTP ' + response.status + ')', response.status, result, path, httpMethod, requestId)
+  }
+  // A successful mutation to any node or generator resource invalidates the
+  // preview immediately, regardless of which UI action initiated the request.
+  if (httpMethod !== 'GET' && /^\/api\/v1\/(inbounds|client-entries|entry-generator)(\/|$)/.test(path)) {
+    managedPreview.value = null
+  }
   return result
 }
 
