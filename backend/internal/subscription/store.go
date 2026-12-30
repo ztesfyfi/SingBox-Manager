@@ -70,7 +70,7 @@ func (s *Store) List(ctx context.Context) ([]Record,error) {
 
 func (s *Store) Get(ctx context.Context,id string) (Record,error) {
 	var v Record;var enabled int;var expires sql.NullString
-	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions WHERE id=?`,id).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt)
+	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions WHERE id=?`,id).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt,&v.EntriesMode)
 	if err!=nil{return v,err};v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};if err:=s.loadSelection(ctx,&v);err!=nil{return v,err};return v,nil
 }
 
@@ -78,7 +78,7 @@ func (s *Store) LookupToken(ctx context.Context,value string) (Record,error) {
 	sum:=sha256.Sum256([]byte(value))
 	hash:=hex.EncodeToString(sum[:])
 	var v Record;var enabled int;var expires sql.NullString
-	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions WHERE token_hash=? AND enabled=1 AND (expires_at IS NULL OR expires_at>CURRENT_TIMESTAMP)`,hash).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt)
+	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions WHERE token_hash=? AND enabled=1 AND (expires_at IS NULL OR expires_at>CURRENT_TIMESTAMP)`,hash).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt,&v.EntriesMode)
 	if err!=nil{return v,err};v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};return v,nil
 }
 
