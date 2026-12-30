@@ -42,7 +42,7 @@ func BuildManagedConfig(ctx context.Context, repo *node.Repository) ([]byte, err
 		}
 		linked := entriesByInbound[inbound.ID]
 		if len(linked) == 0 {
-			return nil, fmt.Errorf("enabled inbound %q has no enabled client entries", inbound.ID)
+			return nil, fmt.Errorf("enabled inbound %q has no enabled client entries; add an enabled client entry or disable this inbound", inbound.ID)
 		}
 		users := make([]VLESSUser, 0, len(linked))
 		for _, entry := range linked {
@@ -87,10 +87,6 @@ func BuildManagedConfig(ctx context.Context, repo *node.Repository) ([]byte, err
 		}
 		managed = append(managed, config)
 	}
-	if len(managed) == 0 {
-		return nil, fmt.Errorf("no enabled managed inbounds are configured")
-	}
-
 	root := map[string]any{
 		"log":      map[string]any{"level": "info"},
 		"inbounds": managed,
