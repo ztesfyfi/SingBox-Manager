@@ -64,6 +64,10 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateSubscriptionEntriesV8(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -216,5 +220,30 @@ func migrateSubscriptionRateLimitsV7(db *sql.DB) error {
 	}
 	for _, statement := range statements { if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 7: %w", err) } }
 	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 7: %w", err) }
+	return nil
+}
+
+
+func migrateSubscriptionEntriesV8(db *sql.DB) error {
+	applied, err := migrationApplied(db, 8)
+	if err != nil { return fmt.Errorf("check migration 8: %w", err) }
+	if applied { return nil }
+	tx, err := db.Begin()
+	if err != nil { return fmt.Errorf("begin migration 8: %w", err) }
+	statements := []string{
+		`ALTER TABLE subscriptions ADD COLUMN entries_mode TEXT NOT NULL DEFAULT 'all' CHECK(entries_mode IN ('all','selected'))`,
+		`CREATE TABLE subscription_entries (
+			subscription_id TEXT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+			entry_id TEXT NOT NULL REFERENCES client_entries(id) ON DELETE CASCADE,
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY(subscription_id, entry_id)
+		)`,
+		`CREATE INDEX idx_subscription_entries_order ON subscription_entries(subscription_id, sort_order, entry_id)`,
+		`INSERT INTO schema_migrations(version) VALUES (8)`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 8: %w", err) }
+	}
+	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 8: %w", err) }
 	return nil
 }
