@@ -143,8 +143,9 @@ func (s *Store) SetEntries(ctx context.Context, id string, entryIDs []string) er
 
 // UseAllEntries restores dynamic inclusion of every enabled client entry.
 func (s *Store) UseAllEntries(ctx context.Context,id string) error {
-	result,err:=s.DB.ExecContext(ctx,`UPDATE subscriptions SET entries_mode='all',updated_at=CURRENT_TIMESTAMP WHERE id=? AND enabled=1`,id)
+	tx,err:=s.DB.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+	result,err:=tx.ExecContext(ctx,`UPDATE subscriptions SET entries_mode='all',updated_at=CURRENT_TIMESTAMP WHERE id=? AND enabled=1`,id)
 	if err!=nil{return err};count,_:=result.RowsAffected();if count==0{return sql.ErrNoRows}
-	_,err=s.DB.ExecContext(ctx,`DELETE FROM subscription_entries WHERE subscription_id=?`,id)
-	return err
+	if _,err=tx.ExecContext(ctx,`DELETE FROM subscription_entries WHERE subscription_id=?`,id);err!=nil{return err}
+	return tx.Commit()
 }
