@@ -17,13 +17,15 @@ var defaultTemplate []byte
 
 func DefaultTemplate() []byte { return append([]byte(nil),defaultTemplate...) }
 
-func BuildYAML(ctx context.Context,repo *node.Repository,manager *singbox.Manager)([]byte,error){
-	if repo==nil||manager==nil{return nil,fmt.Errorf("node repository and sing-box manager are required")}
-	managed,err:=singbox.BuildManagedConfig(ctx,repo)
-	if err!=nil{return nil,fmt.Errorf("managed server configuration is not ready: %w",err)}
-	if output,err:=manager.CheckConfig(ctx,managed);err!=nil{return nil,fmt.Errorf("managed server configuration failed sing-box validation: %w: %s",err,output)}
+func BuildYAML(ctx context.Context, repo *node.Repository, manager *singbox.Manager) ([]byte, error) {
+	output, _, err := BuildYAMLWithReport(ctx, repo, manager)
+	return output, err
+}
+
+func BuildYAMLWithReport(ctx context.Context, repo *node.Repository, manager *singbox.Manager) ([]byte, int, error) {
+	if repo == nil || manager == nil { return nil, 0, fmt.Errorf("node repository and sing-box manager are required") }
 	entries, failures, err := subscription.ValidateEntries(ctx, repo, manager)
-	if err != nil { return nil, err }
+	if err != nil { return nil, 0, err }
 	proxies := make([]map[string]any, 0, len(entries))
 	names := make([]string, 0, len(entries))
 	for _, item := range entries {
@@ -43,14 +45,14 @@ func BuildYAML(ctx context.Context,repo *node.Repository,manager *singbox.Manage
 		names = append(names, strings.TrimSpace(entry.Name))
 	}
 	_ = failures // callers expose the skipped count through response metadata
-	if len(proxies)==0{return nil,fmt.Errorf("no enabled, validated VLESS nodes are available for Mihomo")}
+	if len(proxies)==0{return nil, len(failures), fmt.Errorf("no enabled, validated VLESS nodes are available for Mihomo")}
 	root:=map[string]any{}
-	if err:=yaml.Unmarshal(defaultTemplate,&root);err!=nil{return nil,fmt.Errorf("parse embedded Mihomo template: %w",err)}
+	if err:=yaml.Unmarshal(defaultTemplate,&root);err!=nil{return nil, len(failures), fmt.Errorf("parse embedded Mihomo template: %w",err)}
 	root["proxies"]=proxies
-	groups,ok:=root["proxy-groups"].([]any);if !ok{return nil,fmt.Errorf("Mihomo template proxy-groups must be a list")}
+	groups,ok:=root["proxy-groups"].([]any);if !ok{return nil, len(failures), fmt.Errorf("Mihomo template proxy-groups must be a list")}
 	foundProxy,foundAuto:=false,false
 	for _,raw:=range groups{
-		group,ok:=raw.(map[string]any);if !ok{return nil,fmt.Errorf("invalid Mihomo proxy group in template")}
+		group,ok:=raw.(map[string]any);if !ok{return nil, len(failures), fmt.Errorf("invalid Mihomo proxy group in template")}
 		name,_:=group["name"].(string)
 		switch name{
 		case "PROXY":
@@ -62,10 +64,10 @@ func BuildYAML(ctx context.Context,repo *node.Repository,manager *singbox.Manage
 			group["proxies"]=list;foundAuto=true
 		}
 	}
-	if !foundProxy||!foundAuto{return nil,fmt.Errorf("Mihomo template must contain PROXY and AUTO groups")}
-	output,err:=yaml.Marshal(root);if err!=nil{return nil,fmt.Errorf("serialize Mihomo YAML: %w",err)}
-	if err:=ValidateYAML(output);err!=nil{return nil,err}
-	return output,nil
+	if !foundProxy||!foundAuto{return nil, len(failures), fmt.Errorf("Mihomo template must contain PROXY and AUTO groups")}
+	output,err:=yaml.Marshal(root);if err!=nil{return nil, len(failures), fmt.Errorf("serialize Mihomo YAML: %w",err)}
+	if err:=ValidateYAML(output);err!=nil{return nil, len(failures), err}
+	return output, len(failures), nil
 }
 
 func ValidateYAML(raw []byte)error{
