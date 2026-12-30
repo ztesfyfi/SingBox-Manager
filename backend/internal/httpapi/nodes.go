@@ -146,9 +146,9 @@ type applyManagedConfigRequest struct {
 // applyManagedConfig is an explicit, authenticated action. It can only replace
 // the dedicated manager config and restart singbox-manager-core.service.
 func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
-\tauditResult := "failure"
-\tauditResourceID := "unavailable"
-\tdefer func() { if a.auditApply != nil { a.auditApply(r, "config.apply", auditResult, auditResourceID) } }()
+	auditResult := "failure"
+	auditResourceID := "unavailable"
+	defer func() { if a.auditApply != nil { a.auditApply(r, "config.apply", auditResult, auditResourceID) } }()
 	if strings.TrimSpace(a.configPath) == "" {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"managed sing-box config path is not configured"})
 		return
@@ -186,7 +186,7 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	candidateSum := sha256.Sum256(candidate)
-\tauditResourceID = hex.EncodeToString(candidateSum[:])
+	auditResourceID = hex.EncodeToString(candidateSum[:])
 	if auditResourceID != q.ExpectedCandidateSHA256 {
 		writeJSON(w, http.StatusConflict, map[string]string{"error":"managed data changed after preview; preview again before applying"})
 		return
@@ -197,13 +197,13 @@ func (a *nodeAPI) applyManagedConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := a.applyTransaction.Apply(r.Context(), filepath.Clean(a.configPath), candidate, q.ExpectedActiveSHA256)
 	if err != nil {
-\t\tif result.RolledBack { auditResult = "rollback_success" } else if result.BackupPath != "" { auditResult = "rollback_failed" }
+		if result.RolledBack { auditResult = "rollback_success" } else if result.BackupPath != "" { auditResult = "rollback_failed" }
 		status := http.StatusConflict
 		if result.RolledBack { status = http.StatusServiceUnavailable }
 		writeJSON(w, status, map[string]any{"applied":false,"rolled_back":result.RolledBack,"error":err.Error(),"backup_path":result.BackupPath})
 		return
 	}
-\tauditResult = "success"
+	auditResult = "success"
 	writeJSON(w, http.StatusOK, map[string]any{"applied":true,"result":result})
 }
 
