@@ -72,7 +72,6 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result Result,originalInfo os.FileInfo,cause error)(Result,error){
 	rollbackCtx,cancel:=context.WithTimeout(context.WithoutCancel(ctx),20*time.Second);defer cancel()
 	dir:=filepath.Dir(path);src,err:=os.Open(backupPath);if err!=nil{return result,fmt.Errorf("%v; rollback failed opening backup: %w",cause,err)};defer src.Close()
-	info,err:=src.Stat();if err!=nil{return result,fmt.Errorf("%v; rollback failed stat backup: %w",cause,err)}
 	temp,err:=os.CreateTemp(dir,filepath.Base(path)+".rollback-*");if err!=nil{return result,fmt.Errorf("%v; rollback failed creating temp file: %w",cause,err)}
 	tmp:=temp.Name();defer os.Remove(tmp)
 	if stat, ok := originalInfo.Sys().(*syscall.Stat_t); ok {
