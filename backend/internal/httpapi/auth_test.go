@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -80,4 +81,20 @@ func TestRecordFailurePrunesExpiredRows(t *testing.T) {
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM login_failures WHERE ip='192.0.2.10'").Scan(&count); err != nil { t.Fatal(err) }
 	if count != 0 { t.Fatalf("expired failure row remains: %d", count) }
+}
+
+func TestDecodeJSONSupportsDedicatedLargePEMBodyLimit(t *testing.T) {
+	body := `{"value":"` + strings.Repeat("x", 20*1024) + `"}`
+	type payload struct { Value string `json:"value"` }
+	var small payload
+	smallRecorder := httptest.NewRecorder()
+	if decodeJSON(smallRecorder, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)), &small) {
+		t.Fatal("default API body limit unexpectedly accepted 20 KiB payload")
+	}
+	var large payload
+	largeRecorder := httptest.NewRecorder()
+	if !decodeJSONWithLimit(largeRecorder, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)), &large, 256*1024) {
+		t.Fatalf("dedicated PEM body limit rejected payload: %s", largeRecorder.Body.String())
+	}
+	if len(large.Value) != 20*1024 { t.Fatalf("decoded payload length=%d", len(large.Value)) }
 }
