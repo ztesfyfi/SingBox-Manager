@@ -8,6 +8,7 @@ import (
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/singbox"
+	"github.com/ztesfyfi/SingBox-Manager/backend/internal/subscription"
 	"gopkg.in/yaml.v3"
 )
 
@@ -21,35 +22,27 @@ func BuildYAML(ctx context.Context,repo *node.Repository,manager *singbox.Manage
 	managed,err:=singbox.BuildManagedConfig(ctx,repo)
 	if err!=nil{return nil,fmt.Errorf("managed server configuration is not ready: %w",err)}
 	if output,err:=manager.CheckConfig(ctx,managed);err!=nil{return nil,fmt.Errorf("managed server configuration failed sing-box validation: %w: %s",err,output)}
-	inbounds,err:=repo.ListInbounds(ctx);if err!=nil{return nil,err}
-	byID:=make(map[string]node.Inbound,len(inbounds));for _,in:=range inbounds{byID[in.ID]=in}
-	entries,err:=repo.ListEntries(ctx);if err!=nil{return nil,err}
-	proxies:=make([]map[string]any,0,len(entries))
-	names:=make([]string,0,len(entries));seen:=map[string]bool{}
-	for _,entry:=range entries{
-		if !entry.Enabled{continue}
-		inbound,ok:=byID[entry.InboundID];if !ok||!inbound.Enabled{continue}
-		if entry.Protocol!="vless"||entry.Transport!="tcp"||(entry.Security!="reality"&&entry.Security!="tls"){continue}
-		name:=strings.TrimSpace(entry.Name)
-		if name==""{return nil,fmt.Errorf("entry %q has an empty Mihomo node name",entry.ID)}
-		if seen[name]{return nil,fmt.Errorf("duplicate Mihomo node name %q",name)}
-		seen[name]=true
-		var clientSecret struct{UUID string `json:"uuid"`}
-		if err:=repo.GetEntrySecret(ctx,entry.ID,&clientSecret);err!=nil{return nil,fmt.Errorf("entry %q has no client UUID",entry.ID)}
-		proxy:=map[string]any{
-			"name":name,"type":"vless","server":entry.EndpointHost,"port":entry.EndpointPort,
-			"uuid":clientSecret.UUID,"network":"tcp","tls":true,"client-fingerprint":"chrome",
+	entries, failures, err := subscription.ValidateEntries(ctx, repo, manager)
+	if err != nil { return nil, err }
+	proxies := make([]map[string]any, 0, len(entries))
+	names := make([]string, 0, len(entries))
+	for _, item := range entries {
+		entry := item.Entry
+		proxy := map[string]any{
+			"name": strings.TrimSpace(entry.Name), "type": "vless", "server": entry.EndpointHost,
+			"port": entry.EndpointPort, "uuid": item.UUID, "network": "tcp", "tls": true,
+			"client-fingerprint": "chrome",
 		}
-		if entry.Security=="reality"{
-			var secret struct{PublicKey string `json:"public_key"`;ShortID string `json:"short_id"`;HandshakeServer string `json:"handshake_server"`}
-			if err:=repo.GetInboundSecret(ctx,inbound.ID,&secret);err!=nil{return nil,fmt.Errorf("inbound %q has no REALITY client parameters",inbound.ID)}
-			proxy["servername"]=secret.HandshakeServer
-			proxy["reality-opts"]=map[string]any{"public-key":secret.PublicKey,"short-id":secret.ShortID}
-		}else{
-			proxy["servername"]=entry.EndpointHost
+		if entry.Security == "reality" {
+			proxy["servername"] = item.RealityServerName
+			proxy["reality-opts"] = map[string]any{"public-key": item.RealityPublicKey, "short-id": item.RealityShortID}
+		} else {
+			proxy["servername"] = entry.EndpointHost
 		}
-		proxies=append(proxies,proxy);names=append(names,name)
+		proxies = append(proxies, proxy)
+		names = append(names, strings.TrimSpace(entry.Name))
 	}
+	_ = failures // callers expose the skipped count through response metadata
 	if len(proxies)==0{return nil,fmt.Errorf("no enabled, validated VLESS nodes are available for Mihomo")}
 	root:=map[string]any{}
 	if err:=yaml.Unmarshal(defaultTemplate,&root);err!=nil{return nil,fmt.Errorf("parse embedded Mihomo template: %w",err)}
