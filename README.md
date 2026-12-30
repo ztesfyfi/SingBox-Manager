@@ -31,12 +31,12 @@
 
 ## 远程订阅链接（V2Ray 与 Mihomo 已实现）
 
-节点管理将提供独立的远程订阅 URL：V2Ray/V2RayN 兼容 Base64 URI 订阅，以及 Clash/Mihomo YAML 订阅；后续增加 sing-box 原生 JSON 输出。每种格式可独立命名、复制链接；二维码尚未实现。订阅采用高熵密钥，支持轮换、撤销和可选过期；只输出已启用且服务端配置验证通过的入口。订阅链接无需登录管理面板，采用高熵 token 摘要存储、轮换/撤销/过期及端点限流；反向代理访问日志脱敏与按需 IP/地域限制仍须由部署者配置。详细安全与格式要求见 [自动入口生成器设计](docs/AUTO-ENTRY-GENERATOR.md)。
+节点管理已提供独立的远程订阅 URL：V2Ray/V2RayN 兼容 Base64 URI 订阅，以及 Clash/Mihomo YAML 订阅；后续增加 sing-box 原生 JSON 输出。每种格式可独立命名、复制链接；二维码尚未实现。订阅采用高熵密钥，支持轮换、撤销和可选过期；只输出已启用且服务端配置验证通过的入口。订阅链接无需登录管理面板，采用高熵 token 摘要存储、轮换/撤销/过期及端点限流；反向代理访问日志脱敏与按需 IP/地域限制仍须由部署者配置。详细安全与格式要求见 [自动入口生成器设计](docs/AUTO-ENTRY-GENERATOR.md)。
 
 ## 安全原则
 1. 面板与 sing-box 核心独立运行；核心停止时仍可进入面板修复。
 2. 后端默认只监听 127.0.0.1，通过 HTTPS 反向代理对外访问。
-3. 未经明确确认，不停止、覆盖或迁移 Hiddify 等现有服务。
+3. 仅管理器专属的 sing-box 核心由本项目控制；不会通过通用服务名操作其他 systemd 服务。
 4. 配置变更必须经过校验、备份、原子替换、重启和健康检查，失败回滚。
 5. 节点流量只使用 sing-box 自身统计接口，不将 VPS 网卡总流量冒充节点流量。
 
@@ -52,7 +52,7 @@
 
 本仓库当前是开发版本。只有完成以下项目并由管理员验收后，才可考虑用于真实 VPS；CI 通过不等于生产安全认证。
 
-- 使用独立的 `singbox-manager` / `singbox-core` 系统用户、目录和专属 `singbox-manager-core.service`；确认不会接管现有 Hiddify 或系统 sing-box。
+- 使用独立的 `singbox-manager` / `singbox-core` 系统用户、目录和专属 `singbox-manager-core.service`；确认核心使用专属 unit `singbox-manager-core.service` 与独立配置路径 `/etc/singbox-manager/sing-box.json`，不会操作其他服务。
 - API 仅绑定回环地址，通过 Caddy/可信反向代理提供 HTTPS；防火墙不得直接开放 API 端口。
 - 反向代理必须关闭或脱敏 `/sub/{token}` 路径日志；按需配置来源 IP/地域访问策略，并正确限制可信代理来源，不能直接信任任意客户端转发头。
 - 首次启动生成的 `master.key` 必须立即离线备份到安全位置；数据库备份必须与对应密钥成套保存。丢失密钥将无法解密已保存凭据。
