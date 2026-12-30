@@ -81,8 +81,8 @@ func(a *subscriptionAPI) serve(w http.ResponseWriter,r *http.Request){
 	record,err:=a.store.LookupToken(r.Context(),token)
 	if err!=nil{http.NotFound(w,r);return}
 	allowed,rateErr:=a.allowRequest(r.Context(),token,time.Now())
-	if rateErr!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"subscription rate limiter unavailable"});return}
-	if !allowed{writeJSON(w,http.StatusTooManyRequests,map[string]string{"error":"subscription rate limit exceeded"});return}
+	if rateErr!=nil{http.Error(w,"subscription rate limiter unavailable",http.StatusServiceUnavailable);return}
+	if !allowed{http.Error(w,"subscription rate limit exceeded",http.StatusTooManyRequests);return}
 	var payload []byte
 	contentType:="text/plain; charset=utf-8"
 	filename:="subscription.txt"
