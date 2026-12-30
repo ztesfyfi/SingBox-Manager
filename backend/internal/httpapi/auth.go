@@ -282,7 +282,11 @@ func (a *authAPI) audit(r *http.Request, actor, action, result, resourceType, re
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	return decodeJSONWithLimit(w, r, dst, 16*1024)
+}
+
+func decodeJSONWithLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	defer r.Body.Close()
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
