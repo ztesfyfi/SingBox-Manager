@@ -218,7 +218,7 @@ func (a *nodeAPI) saveTLSCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q tlsCertificateRequest
-	if !decodeJSON(w, r, &q) { return }
+	if !decodeJSONWithLimit(w, r, &q, 256*1024) { return }
 	certificate := singbox.TLSCertificate{CertificatePEM:q.CertificatePEM, PrivateKeyPEM:q.PrivateKeyPEM}
 	info, err := singbox.ValidateTLSCertificate(certificate, time.Now())
 	if err != nil { writeJSON(w, http.StatusBadRequest, map[string]string{"error":err.Error()}); return }
