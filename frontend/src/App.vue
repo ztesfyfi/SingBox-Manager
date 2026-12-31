@@ -546,7 +546,7 @@ async function saveSubscriptionSelection() {
     const result = await request('/api/v1/subscriptions/' + selectionTarget.value.id + '/entries', {
       mode: selectionMode.value,
       entry_ids: selectionMode.value === 'selected' ? selectionDraft.value : [],
-      display_names: selectionMode.value === 'selected' ? Object.fromEntries(selectionDraft.value.map(id => [id, (selectionNames.value[id] || '').trim()]).filter(([, name]) => name)) : {},
+      display_names: selectionMode.value === 'selected' ? Object.fromEntries(selectionDraft.value.map(id => [id, (selectionNames.value[id] || '').trim()] as const).filter(([, name]) => Boolean(name))) : {},
     }, 'PUT')
     const updated = result.subscription as SubscriptionRecord
     subscriptions.value = subscriptions.value.map(item => item.id === updated.id ? updated : item)
