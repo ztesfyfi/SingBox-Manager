@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useSubscriptions } from './composables/useSubscriptions'
 import { useEntryGenerator } from './composables/useEntryGenerator'
 import { useNodes } from './composables/useNodes'
+import SubscriptionSelectionDialog from './components/SubscriptionSelectionDialog.vue'
 
 type ViewState = 'loading' | 'setup' | 'login' | 'dashboard'
 type PageState = 'overview' | 'nodes' | 'subscriptions' | 'generator'
@@ -470,36 +471,21 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
               </template>
             </el-alert>
           </el-card>
-          <el-dialog v-model="selectionDialog" title="订阅节点范围与排序" width="620px" destroy-on-close>
-            <template v-if="selectionTarget">
-              <el-radio-group v-model="selectionMode">
-                <el-radio value="all">动态包含全部启用节点</el-radio>
-                <el-radio value="selected">仅包含指定节点</el-radio>
-              </el-radio-group>
-              <template v-if="selectionMode === 'selected'">
-                <el-checkbox-group v-model="selectionDraft" class="selection-checks">
-                  <div v-for="entry in entries.filter(item => item.enabled || selectionDraft.includes(item.id))" :key="entry.id" class="selection-entry">
-                    <el-checkbox :value="entry.id">{{ entry.name }} · {{ entry.endpoint_host }}:{{ entry.endpoint_port }}{{ entry.enabled ? "" : " · 已停用（不会输出，重新启用后恢复）" }}</el-checkbox>
-                  </div>
-                </el-checkbox-group>
-                <div class="selection-order">
-                  <strong>订阅输出顺序</strong>
-                  <p v-if="selectionDraft.length === 0" class="action-note">尚未选择节点；保存后该订阅不会输出任何节点。</p>
-                  <div v-for="(id, index) in selectionDraft" :key="id" class="selection-entry">
-                    <div class="selection-alias"><span>{{ index + 1 }}. {{ entries.find(item => item.id === id)?.name || id }}</span><el-input v-model="selectionNames[id]" size="small" maxlength="64" clearable placeholder="订阅显示名称（留空使用原名称）" /></div>
-                    <span>
-                      <el-button link :disabled="index === 0" @click="moveSelectedEntry(id, -1)">上移</el-button>
-                      <el-button link :disabled="index === selectionDraft.length - 1" @click="moveSelectedEntry(id, 1)">下移</el-button>
-                    </span>
-                  </div>
-                </div>
-              </template>
-            </template>
-            <template #footer>
-              <el-button @click="selectionDialog = false">取消</el-button>
-              <el-button type="primary" :loading="selectionBusy" @click="saveSubscriptionSelection">保存</el-button>
-            </template>
-          </el-dialog>
+          <SubscriptionSelectionDialog
+            :model-value="selectionDialog"
+            :selection-target="selectionTarget"
+            :selection-mode="selectionMode"
+            :selection-draft="selectionDraft"
+            :selection-names="selectionNames"
+            :entries="entries"
+            :busy="selectionBusy"
+            @update:model-value="selectionDialog = $event"
+            @update:selection-mode="selectionMode = $event"
+            @update:selection-draft="selectionDraft = $event"
+            @update:selection-name="({ id, name }) => selectionNames[id] = name"
+            @move="moveSelectedEntry"
+            @save="saveSubscriptionSelection"
+          />
           <el-card shadow="never" class="notice">
             <template #header>已创建的订阅</template>
             <el-table :data="subscriptions" v-loading="subscriptionsLoading" empty-text="尚未创建订阅">
