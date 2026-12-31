@@ -74,6 +74,7 @@
 - [x] API 监听地址、数据库路径、数据目录与主密钥路径支持环境变量；专属核心 unit 名固定，避免扩大 systemd 控制权限
 - [ ] sing-box 版本/能力兼容矩阵配置化
 - [x] 配置事务健康检查除 systemd active 与 sing-box check 外，增加托管 VLESS TCP 监听端口短超时探测（CI 已验证）
+- [x] 托管配置备份轮换：健康检查成功后保留最近 10 份，并始终保护本次事务的即时回滚备份；轮换失败不影响已成功应用的配置
 - [ ] 后端 httpapi 按领域拆包
 - [ ] 生成报告持久化与历史查询
 - [ ] Trojan、Shadowsocks 与 sing-box 原生 JSON 订阅
