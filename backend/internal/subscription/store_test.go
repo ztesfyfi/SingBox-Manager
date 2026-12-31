@@ -73,9 +73,9 @@ func TestValidateEntriesSkipsOnlyEntryWithInvalidUUID(t *testing.T) {
 		return "valid",nil
 	})
 	if err != nil { t.Fatal(err) }
-	if len(valid)!=1 || valid[0].Entry.ID!="entry-good" { t.Fatalf("valid entries=%+v", valid) }
+	if len(valid)!=2 || valid[0].Entry.ID!="entry-good" || valid[1].Entry.ID!="entry-second" { t.Fatalf("valid entries=%+v", valid) }
 	if len(failures)!=1 || failures[0].EntryID!="entry-bad" { t.Fatalf("failures=%+v", failures) }
-	if checkCalls!=1 { t.Fatalf("sing-box checker calls=%d, want 1", checkCalls) }
+	if checkCalls!=2 { t.Fatalf("sing-box checker calls=%d, want 2", checkCalls) }
 	selected, selectedFailures, err := validateSelectedEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) {
 		return "valid", nil
 	}, []string{"entry-good"})
