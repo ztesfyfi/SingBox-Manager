@@ -72,6 +72,10 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateSubscriptionDisplayNamesV10(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -289,5 +293,26 @@ func migrateLegacyConfigColumnsV9(db *sql.DB) error {
 		}
 	}
 	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 9: %w", err) }
+	return nil
+}
+
+
+// migrateSubscriptionDisplayNamesV10 stores per-subscription node labels alongside
+// the ordered entry relation. Empty labels intentionally inherit the current entry name.
+func migrateSubscriptionDisplayNamesV10(db *sql.DB) error {
+	applied, err := migrationApplied(db, 10)
+	if err != nil { return fmt.Errorf("check migration 10: %w", err) }
+	if applied { return nil }
+	tx, err := db.Begin()
+	if err != nil { return fmt.Errorf("begin migration 10: %w", err) }
+	if _, err = tx.Exec(`ALTER TABLE subscription_entries ADD COLUMN display_name TEXT NOT NULL DEFAULT ''`); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("add subscription display name: %w", err)
+	}
+	if _, err = tx.Exec(`INSERT INTO schema_migrations(version) VALUES (10)`); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("record migration 10: %w", err)
+	}
+	if err = tx.Commit(); err != nil { return fmt.Errorf("commit migration 10: %w", err) }
 	return nil
 }
