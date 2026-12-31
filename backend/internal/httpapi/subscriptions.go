@@ -36,6 +36,7 @@ type createSubscriptionRequest struct {
 type subscriptionEntriesRequest struct {
 	Mode string `json:"mode"`
 	EntryIDs []string `json:"entry_ids"`
+	DisplayNames map[string]string `json:"display_names"`
 }
 
 func(a *subscriptionAPI) list(w http.ResponseWriter,r *http.Request){
@@ -75,7 +76,7 @@ func(a *subscriptionAPI) setEntries(w http.ResponseWriter,r *http.Request){
 	case "all":
 		err=a.store.UseAllEntries(r.Context(),id)
 	case "selected":
-		err=a.store.SetEntries(r.Context(),id,q.EntryIDs)
+		err=a.store.SetEntriesWithNames(r.Context(),id,q.EntryIDs,q.DisplayNames)
 	default:
 		writeJSON(w,http.StatusBadRequest,map[string]string{"error":"mode must be all or selected"});return
 	}
@@ -114,9 +115,9 @@ func(a *subscriptionAPI) serve(w http.ResponseWriter,r *http.Request){
 	filename:="subscription.txt"
 	switch record.Format {
 	case "v2ray-base64":
-		if record.EntriesMode=="selected" { payload,skippedEntries,err=subscription.BuildV2RayBase64ForEntries(r.Context(),a.repo,a.manager,record.SelectedEntryIDs) } else { payload,skippedEntries,err=subscription.BuildV2RayBase64WithReport(r.Context(),a.repo,a.manager) }
+		if record.EntriesMode=="selected" { payload,skippedEntries,err=subscription.BuildV2RayBase64ForEntriesWithNames(r.Context(),a.repo,a.manager,record.SelectedEntryIDs,record.SelectedEntryNames) } else { payload,skippedEntries,err=subscription.BuildV2RayBase64WithReport(r.Context(),a.repo,a.manager) }
 	case "clash-yaml":
-		if record.EntriesMode=="selected" { payload,skippedEntries,err=mihomo.BuildYAMLForEntries(r.Context(),a.repo,a.manager,record.SelectedEntryIDs) } else { payload,skippedEntries,err=mihomo.BuildYAMLWithReport(r.Context(),a.repo,a.manager) }
+		if record.EntriesMode=="selected" { payload,skippedEntries,err=mihomo.BuildYAMLForEntriesWithNames(r.Context(),a.repo,a.manager,record.SelectedEntryIDs,record.SelectedEntryNames) } else { payload,skippedEntries,err=mihomo.BuildYAMLWithReport(r.Context(),a.repo,a.manager) }
 		contentType="application/yaml; charset=utf-8"
 		filename="mihomo.yaml"
 	default:
