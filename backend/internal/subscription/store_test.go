@@ -106,21 +106,24 @@ func TestSubscriptionEntrySelectionPersistsOrderAndCanReturnToAll(t *testing.T) 
 	db,err:=store.Open(filepath.Join(t.TempDir(),"selection.db"));if err!=nil{t.Fatal(err)};defer db.Close()
 	ctx:=context.Background()
 	subStore:=NewStore(db)
-	record,_,err:=subStore.Create(ctx,"Selected","v2ray-base64",nil);if err!=nil{t.Fatal(err)}
+	record,token,err:=subStore.Create(ctx,"Selected","v2ray-base64",nil);if err!=nil{t.Fatal(err)}
 	_,err=db.Exec(`INSERT INTO inbounds(id,name,protocol,transport,security,listen_address,listen_port,enabled,config_version,ipv6_only) VALUES('in','Inbound','vless','tcp','reality','127.0.0.1',19443,1,1,0)`)
 	if err!=nil{t.Fatal(err)}
 	for _,id:=range []string{"entry-a","entry-b"} {
 		_,err=db.Exec(`INSERT INTO client_entries(id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,template_id,fingerprint,enabled,sort_order,category_tags) VALUES(?, 'in', ?, 'edge.example.com', 443, 'vless','tcp','reality','vless-reality-tcp',?,1,0,'[]')`,id,id,id)
 		if err!=nil{t.Fatal(err)}
 	}
-	if err:=subStore.SetEntries(ctx,record.ID,[]string{"entry-b","entry-a"});err!=nil{t.Fatal(err)}
+	if err:=subStore.SetEntriesWithNames(ctx,record.ID,[]string{"entry-b","entry-a"},map[string]string{"entry-b":"Phone West","entry-a":"Phone East"});err!=nil{t.Fatal(err)}
 	got,err:=subStore.Get(ctx,record.ID);if err!=nil{t.Fatal(err)}
 	if got.EntriesMode!="selected" || len(got.SelectedEntryIDs)!=2 || got.SelectedEntryIDs[0]!="entry-b" || got.SelectedEntryIDs[1]!="entry-a" {t.Fatalf("unexpected selected entries: %+v",got)}
+	if got.SelectedEntryNames["entry-b"]!="Phone West" || got.SelectedEntryNames["entry-a"]!="Phone East" { t.Fatalf("subscription aliases not persisted: %+v",got.SelectedEntryNames) }
+	byToken,err:=subStore.LookupToken(ctx,token);if err!=nil{t.Fatal(err)}
+	if byToken.SelectedEntryIDs[0]!="entry-b" || byToken.SelectedEntryNames["entry-b"]!="Phone West" { t.Fatalf("public token lookup lost selected order or aliases: %+v",byToken) }
 	listed,err:=subStore.List(ctx);if err!=nil{t.Fatal(err)}
 	if len(listed)!=1 || listed[0].EntriesMode!="selected" || listed[0].SelectedEntryIDs[0]!="entry-b" {t.Fatalf("selection missing from list: %+v",listed)}
 	if err:=subStore.UseAllEntries(ctx,record.ID);err!=nil{t.Fatal(err)}
 	got,err=subStore.Get(ctx,record.ID);if err!=nil{t.Fatal(err)}
-	if got.EntriesMode!="all" || len(got.SelectedEntryIDs)!=0 {t.Fatalf("all mode not restored: %+v",got)}
+	if got.EntriesMode!="all" || len(got.SelectedEntryIDs)!=0 || len(got.SelectedEntryNames)!=0 {t.Fatalf("all mode not restored: %+v",got)}
 }
 
 func TestSubscriptionEntrySelectionRejectsUnknownAndDuplicateIDsAtomically(t *testing.T) {
@@ -132,3 +135,5 @@ func TestSubscriptionEntrySelectionRejectsUnknownAndDuplicateIDsAtomically(t *te
 	got,err:=subStore.Get(ctx,record.ID);if err!=nil{t.Fatal(err)}
 	if got.EntriesMode!="all" {t.Fatalf("failed update changed selection mode: %+v",got)}
 }
+
+
