@@ -3,6 +3,7 @@ package subscription
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/ztesfyfi/SingBox-Manager/backend/internal/node"
@@ -50,7 +51,8 @@ func validateSelectedEntries(ctx context.Context, repo *node.Repository, check c
 	entries, err := repo.ListEntries(ctx)
 	if err != nil { return nil, nil, err }
 	selected := make(map[string]bool, len(selectedIDs))
-	for _, id := range selectedIDs { selected[id] = true }
+	selectedOrder := make(map[string]int, len(selectedIDs))
+	for index, id := range selectedIDs { selected[id] = true; if _, exists := selectedOrder[id]; !exists { selectedOrder[id] = index } }
 	valid := make([]ValidatedEntry, 0, len(entries))
 	failures := make([]EntryFailure, 0)
 	seenNames := make(map[string]bool)
@@ -110,6 +112,9 @@ func validateSelectedEntries(ctx context.Context, repo *node.Repository, check c
 		}
 		seenNames[name] = true
 		valid = append(valid, result)
+	}
+	if selectedIDs != nil {
+		sort.SliceStable(valid, func(i, j int) bool { return selectedOrder[valid[i].Entry.ID] < selectedOrder[valid[j].Entry.ID] })
 	}
 	return valid, failures, nil
 }
