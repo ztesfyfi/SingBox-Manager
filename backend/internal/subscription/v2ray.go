@@ -37,7 +37,11 @@ func BuildV2RayBase64ForEntriesWithNames(ctx context.Context, repo *node.Reposit
 
 func buildV2RayBase64(entries []ValidatedEntry) ([]byte, error) {
 	uris := make([]string, 0, len(entries))
+	seenNames := make(map[string]bool, len(entries))
 	for _, item := range entries {
+		name := strings.TrimSpace(item.Entry.Name)
+		if name == "" || seenNames[name] { return nil, fmt.Errorf("subscription node names must be non-empty and unique") }
+		seenNames[name] = true
 		entry := item.Entry
 		query := url.Values{"encryption": []string{"none"}, "type": []string{"tcp"}}
 		if entry.Security == "reality" {
