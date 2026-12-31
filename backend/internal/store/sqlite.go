@@ -68,6 +68,10 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateLegacyConfigColumnsV9(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -245,5 +249,45 @@ func migrateSubscriptionEntriesV8(db *sql.DB) error {
 		if _, err := tx.Exec(statement); err != nil { _ = tx.Rollback(); return fmt.Errorf("apply migration 8: %w", err) }
 	}
 	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 8: %w", err) }
+	return nil
+}
+
+
+// migrateLegacyConfigColumnsV9 removes unused JSON placeholder columns from
+// active node records. Non-default values are preserved in an archive table
+// before the columns are dropped, so an upgrade does not silently discard
+// data written by older or external tooling.
+func migrateLegacyConfigColumnsV9(db *sql.DB) error {
+	applied, err := migrationApplied(db, 9)
+	if err != nil { return fmt.Errorf("check migration 9: %w", err) }
+	if applied { return nil }
+	tx, err := db.Begin()
+	if err != nil { return fmt.Errorf("begin migration 9: %w", err) }
+	statements := []string{
+		`CREATE TABLE legacy_config_snapshots (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			source_table TEXT NOT NULL CHECK(source_table IN ('inbounds','client_entries')),
+			source_id TEXT NOT NULL,
+			config_json TEXT NOT NULL,
+			archived_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`INSERT INTO legacy_config_snapshots(source_table,source_id,config_json)
+			SELECT 'inbounds',id,config_json FROM inbounds
+			WHERE TRIM(config_json) NOT IN ('','{}')`,
+		`INSERT INTO legacy_config_snapshots(source_table,source_id,config_json)
+			SELECT 'client_entries',id,client_config_json FROM client_entries
+			WHERE TRIM(client_config_json) NOT IN ('','{}')`,
+		`ALTER TABLE inbounds DROP COLUMN config_json`,
+		`ALTER TABLE client_entries DROP COLUMN client_config_json`,
+		`CREATE INDEX idx_legacy_config_snapshots_source ON legacy_config_snapshots(source_table,source_id)`,
+		`INSERT INTO schema_migrations(version) VALUES (9)`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(statement); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("apply migration 9: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil { return fmt.Errorf("commit migration 9: %w", err) }
 	return nil
 }
