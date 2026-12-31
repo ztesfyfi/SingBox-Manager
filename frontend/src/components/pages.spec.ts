@@ -9,7 +9,18 @@ const buttonStub = defineComponent({
   template: '<button type="button" @click="$emit(\'click\')"><slot /></button>',
 })
 
-const global = { stubs: { 'el-button': buttonStub } }
+const global = {
+  stubs: {
+    'el-button': buttonStub,
+    'el-card': { template: '<section><slot name="header" /><slot /></section>' },
+    'el-dialog': {
+      props: ['modelValue'],
+      template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>',
+    },
+    'el-table': true,
+    'el-table-column': true,
+  },
+}
 
 describe('management page components', () => {
   it('emits the request to create an inbound from the node page', async () => {
@@ -17,8 +28,8 @@ describe('management page components', () => {
       props: {
         inbounds: [], entries: [], nodesLoading: false, inboundBusy: false,
         entryBusy: false, managedBusy: false, managedPreview: null,
-        inboundDialog: false, editingInboundId: '', inboundForm: {},
-        entryDialog: false, editingEntryId: '', entryForm: {},
+        inboundDialog: false, editingInboundId: '', inboundForm: { name: '', security: 'reality', listen_address: '0.0.0.0', listen_port: 443, ipv6_only: false, enabled: true, handshake_server: '', handshake_port: 443, certificate_pem: '', private_key_pem: '' },
+        entryDialog: false, editingEntryId: '', entryForm: { inbound_id: '', name: '', endpoint_host: '', endpoint_port: 443 },
       },
       global,
     })
