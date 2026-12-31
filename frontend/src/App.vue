@@ -321,7 +321,8 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
       <div class="brand">SingBox<span>Manager</span></div>
       <el-menu :default-active="activePage" class="menu" @select="handlePageSelect">
         <el-menu-item index="overview">总览</el-menu-item>
-        <el-menu-item index="nodes">节点管理</el-menu-item>\n        <el-menu-item index="generator">自动入口生成器</el-menu-item>
+        <el-menu-item index="nodes">节点管理</el-menu-item>
+        <el-menu-item index="generator">自动入口生成器</el-menu-item>
         <el-menu-item index="subscriptions">订阅管理</el-menu-item>
         <el-menu-item index="traffic" disabled>流量统计（开发中）</el-menu-item>
         <el-menu-item index="settings" disabled>系统设置（开发中）</el-menu-item>
