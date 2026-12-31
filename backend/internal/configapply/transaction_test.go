@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 	"path/filepath"
 	"testing"
@@ -114,4 +115,49 @@ func TestPruneBackupsKeepsLimitAndPreservesRecoveryPoint(t *testing.T) {
 	if _, err := os.Stat(paths[0]); err != nil { t.Fatalf("recovery point was pruned: %v", err) }
 	if _, err := os.Stat(paths[1]); !os.IsNotExist(err) { t.Fatalf("old non-preserved backup should be pruned, err=%v", err) }
 	if _, err := os.Stat(paths[11]); err != nil { t.Fatalf("newest backup was pruned: %v", err) }
+}
+
+func TestApplyRetentionKeepsTenBackupsAfterSuccessfulHealthCheck(t *testing.T) {
+	path, _, tx := fixture(t)
+	var last Result
+	for i := 0; i < 12; i++ {
+		current, err := os.ReadFile(path)
+		if err != nil { t.Fatal(err) }
+		last, err = tx.Apply(context.Background(), path, []byte(fmt.Sprintf("config-%02d", i)), digest(current))
+		if err != nil { t.Fatalf("apply %d: %v", i, err) }
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil { t.Fatal(err) }
+	count := 0
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), filepath.Base(path)+".backup-") {
+			count++
+		}
+	}
+	if count != backupRetention { t.Fatalf("backup count = %d, want %d", count, backupRetention) }
+	if _, err := os.Stat(last.BackupPath); err != nil { t.Fatalf("latest recovery point was removed: %v", err) }
+}
+
+func TestApplyFailureDoesNotRunBackupRetention(t *testing.T) {
+	path, old, tx := fixture(t)
+	dir := filepath.Dir(path)
+	for i := 0; i < backupRetention; i++ {
+		name := filepath.Join(dir, fmt.Sprintf("%s.backup-seed-%02d", filepath.Base(path), i))
+		if err := os.WriteFile(name, []byte("older backup"), 0600); err != nil { t.Fatal(err) }
+		stamp := time.Date(2025, 1, 1, 0, i, 0, 0, time.UTC)
+		if err := os.Chtimes(name, stamp, stamp); err != nil { t.Fatal(err) }
+	}
+	tx.Activator = activatorFunc(func(context.Context) error { return errors.New("restart failed") })
+	if _, err := tx.Apply(context.Background(), path, []byte("candidate"), digest(old)); err == nil {
+		t.Fatal("expected activation failure")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil { t.Fatal(err) }
+	count := 0
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), filepath.Base(path)+".backup-") { count++ }
+	}
+	if count != backupRetention+1 {
+		t.Fatalf("backup count after failed apply = %d, want %d (retention must not run)", count, backupRetention+1)
+	}
 }
