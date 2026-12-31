@@ -20,10 +20,12 @@ func TestOpenAppliesInboundEntryAndSecretMigrations(t *testing.T) {
 	}
 	var version int
 	if err := db.QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil { t.Fatal(err) }
-	if version != 9 { t.Fatalf("schema version = %d, want 9", version) }
+	if version != 10 { t.Fatalf("schema version = %d, want 10", version) }
 	var columnCount int
 	if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('inbounds') WHERE name='ipv6_only'").Scan(&columnCount); err != nil { t.Fatal(err) }
 	if columnCount != 1 { t.Fatal("ipv6_only column missing") }
+	var aliasColumn int
+	if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('subscription_entries') WHERE name='display_name'").Scan(&aliasColumn); err != nil || aliasColumn != 1 { t.Fatalf("subscription_entries.display_name missing: count=%d err=%v",aliasColumn,err) }
 	for _, column := range []string{"ip", "result", "resource_type", "resource_id"} { var n int; if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('audit_logs') WHERE name=?", column).Scan(&n); err != nil || n != 1 { t.Fatalf("audit_logs.%s missing: count=%d err=%v", column, n, err) } }
 }
 
