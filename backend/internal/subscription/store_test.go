@@ -63,6 +63,9 @@ func TestValidateEntriesSkipsOnlyEntryWithInvalidUUID(t *testing.T) {
 		if err := repo.SaveEntry(ctx, entry); err != nil { t.Fatal(err) }
 		if err := repo.SaveEntrySecret(ctx, entry.ID, map[string]string{"uuid":item.uuid}); err != nil { t.Fatal(err) }
 	}
+	secondEntry := node.ClientEntry{ID:"entry-second",InboundID:inbound.ID,Name:"Second Node",EndpointHost:"edge2.example.com",EndpointPort:19443,Protocol:"vless",Transport:"tcp",Security:"reality",TemplateID:"vless-reality-tcp",Fingerprint:"entry-second",Enabled:true}
+	if err := repo.SaveEntry(ctx, secondEntry); err != nil { t.Fatal(err) }
+	if err := repo.SaveEntrySecret(ctx, secondEntry.ID, map[string]string{"uuid":"123e4567-e89b-42d3-a456-426614174001"}); err != nil { t.Fatal(err) }
 	checkCalls := 0
 	valid, failures, err := validateEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) {
 		checkCalls++
@@ -80,9 +83,9 @@ func TestValidateEntriesSkipsOnlyEntryWithInvalidUUID(t *testing.T) {
 	if len(selected)!=1 || selected[0].Entry.ID!="entry-good" || len(selectedFailures)!=0 {
 		t.Fatalf("selected subscription entries=%+v failures=%+v", selected, selectedFailures)
 	}
-	reversed, _, err := validateSelectedEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) { return "valid",nil }, []string{"entry-bad","entry-good"})
+	reversed, _, err := validateSelectedEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) { return "valid",nil }, []string{"entry-second","entry-good"})
 	if err != nil { t.Fatal(err) }
-	if len(reversed)!=1 || reversed[0].Entry.ID!="entry-good" { t.Fatalf("selected ordering/filtering mismatch: %+v",reversed) }
+	if len(reversed)!=2 || reversed[0].Entry.ID!="entry-second" || reversed[1].Entry.ID!="entry-good" { t.Fatalf("selected ordering/filtering mismatch: %+v",reversed) }
 	if _,err:=db.Exec(`UPDATE client_entries SET enabled=0 WHERE id='entry-good'`);err!=nil{t.Fatal(err)}
 	disabled,_,err:=validateSelectedEntries(ctx,repo,func(_ context.Context,config []byte)(string,error){t.Fatal("disabled node must not be validated");return "",nil},[]string{"entry-good"})
 	if err!=nil{t.Fatal(err)}
