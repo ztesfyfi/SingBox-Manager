@@ -80,6 +80,9 @@ func TestValidateEntriesSkipsOnlyEntryWithInvalidUUID(t *testing.T) {
 	if len(selected)!=1 || selected[0].Entry.ID!="entry-good" || len(selectedFailures)!=0 {
 		t.Fatalf("selected subscription entries=%+v failures=%+v", selected, selectedFailures)
 	}
+	reversed, _, err := validateSelectedEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) { return "valid",nil }, []string{"entry-bad","entry-good"})
+	if err != nil { t.Fatal(err) }
+	if len(reversed)!=1 || reversed[0].Entry.ID!="entry-good" { t.Fatalf("selected ordering/filtering mismatch: %+v",reversed) }
 	empty, _, err := validateSelectedEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) {
 		t.Fatal("checker must not run for an empty selection")
 		return "", nil
