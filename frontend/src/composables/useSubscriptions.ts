@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue'
+import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 export interface SubscriptionRecord {
@@ -21,7 +21,7 @@ interface SelectableEntry {
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 
-export function useSubscriptions(request: Request, entries: Ref<SelectableEntry[]>) {
+export function useSubscriptions(request: Request, entries: Readonly<{ value: SelectableEntry[] }>) {
   const subscriptions = ref<SubscriptionRecord[]>([])
   const subscriptionsLoading = ref(false)
   const subscriptionName = ref('')
