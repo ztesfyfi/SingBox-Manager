@@ -107,7 +107,7 @@ func TestSubscriptionEntrySelectionPersistsOrderAndCanReturnToAll(t *testing.T) 
 	ctx:=context.Background()
 	subStore:=NewStore(db)
 	record,_,err:=subStore.Create(ctx,"Selected","v2ray-base64",nil);if err!=nil{t.Fatal(err)}
-	_,err=db.Exec(`INSERT INTO inbounds(id,name,protocol,transport,security,listen_address,listen_port,config_json,enabled,config_version,ipv6_only) VALUES('in','Inbound','vless','tcp','reality','127.0.0.1',19443,'{}',1,1,0)`)
+	_,err=db.Exec(`INSERT INTO inbounds(id,name,protocol,transport,security,listen_address,listen_port,enabled,config_version,ipv6_only) VALUES('in','Inbound','vless','tcp','reality','127.0.0.1',19443,1,1,0)`)
 	if err!=nil{t.Fatal(err)}
 	for _,id:=range []string{"entry-a","entry-b"} {
 		_,err=db.Exec(`INSERT INTO client_entries(id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,template_id,fingerprint,enabled,sort_order,category_tags) VALUES(?, 'in', ?, 'edge.example.com', 443, 'vless','tcp','reality','vless-reality-tcp',?,1,0,'[]')`,id,id,id)
