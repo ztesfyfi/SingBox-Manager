@@ -77,7 +77,7 @@
 - [x] 托管配置备份轮换：健康检查成功后保留最近 10 份，并始终保护本次事务的即时回滚备份；轮换失败不影响已成功应用的配置
 - [x] 清理入站/客户端入口无实际用途的 config_json 与 client_config_json 占位字段；V9 迁移先归档非默认旧值再删除列，避免升级时丢失历史数据
 - [x] 编辑界面协议/传输/安全层只读：入站编辑不暴露协议与传输修改，安全层编辑禁用；客户端入口协议/传输/安全层由关联入站派生，后端同时拒绝修改入站类型或迁移入口绑定
-- [ ] 后端 httpapi 按领域拆包
+- [ ] 后端 httpapi 按领域拆包（已先将路由注册拆分为 auth/system/node/subscription 四个文件；handler、请求模型和依赖仍在同一 package，后续再按领域拆文件，避免一次性迁移）
 - [ ] 生成报告持久化与历史查询
 - [ ] Trojan、Shadowsocks 与 sing-box 原生 JSON 订阅
 - [ ] sing-box 官方统计接口的节点级流量
@@ -110,5 +110,5 @@
 - [x] 抽离订阅状态、创建/轮换/撤销、节点筛选/排序/别名保存逻辑至 `frontend/src/composables/useSubscriptions.ts`，CI 通过。
 - [x] 抽离入口生成器设置、候选预览、批量应用逻辑至 `frontend/src/composables/useEntryGenerator.ts`，CI 通过。
 - [x] 抽离入站与客户端入口列表、表单、启停/编辑/删除和加载逻辑至 `frontend/src/composables/useNodes.ts`，前端构建、后端测试和编译均通过 CI。
-- [ ] 为拆出的 composables 增加单元测试与关键流程组件测试。
+- [ ] 为拆出的 composables 增加单元测试与关键流程组件测试（已覆盖 useSubscriptions、useEntryGenerator、useNodes 和节点/生成器页面关键动作；待最新 CI 复验后勾选完成）。
 - [x] 将节点、订阅、生成器页面模板拆为独立 Vue 组件：`NodeManagementPage.vue`（含入站/客户端入口编辑弹窗）、`SubscriptionPage.vue`、`SubscriptionSelectionDialog.vue`、`EntryGeneratorPage.vue`；App.vue 已缩减至 483 行，页面状态与业务动作仍由 App/composables 统一协调。
