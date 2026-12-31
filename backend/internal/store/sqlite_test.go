@@ -19,7 +19,7 @@ func TestOpenAppliesInboundEntryAndSecretMigrations(t *testing.T) {
 	}
 	var version int
 	if err := db.QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil { t.Fatal(err) }
-	if version != 7 { t.Fatalf("schema version = %d, want 7", version) }
+	if version != 8 { t.Fatalf("schema version = %d, want 8", version) }
 	var columnCount int
 	if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('inbounds') WHERE name='ipv6_only'").Scan(&columnCount); err != nil { t.Fatal(err) }
 	if columnCount != 1 { t.Fatal("ipv6_only column missing") }
