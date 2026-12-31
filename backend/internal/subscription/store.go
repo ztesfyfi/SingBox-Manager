@@ -89,7 +89,7 @@ func (s *Store) LookupToken(ctx context.Context,value string) (Record,error) {
 	hash:=hex.EncodeToString(sum[:])
 	var v Record;var enabled int;var expires sql.NullString
 	err:=s.DB.QueryRowContext(ctx,`SELECT id,name,format,enabled,expires_at,created_at,updated_at,entries_mode FROM subscriptions WHERE token_hash=? AND enabled=1 AND (expires_at IS NULL OR expires_at>CURRENT_TIMESTAMP)`,hash).Scan(&v.ID,&v.Name,&v.Format,&enabled,&expires,&v.CreatedAt,&v.UpdatedAt,&v.EntriesMode)
-	if err!=nil{return v,err};v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};return v,nil
+	if err!=nil{return v,err};v.Enabled=enabled==1;if expires.Valid{v.ExpiresAt=&expires.String};if err:=s.loadSelection(ctx,&v);err!=nil{return v,err};return v,nil
 }
 
 func (s *Store) Rotate(ctx context.Context,id string) (string,error) {
