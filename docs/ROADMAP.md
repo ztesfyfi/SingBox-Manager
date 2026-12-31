@@ -77,7 +77,7 @@
 - [x] 托管配置备份轮换：健康检查成功后保留最近 10 份，并始终保护本次事务的即时回滚备份；轮换失败不影响已成功应用的配置
 - [x] 清理入站/客户端入口无实际用途的 config_json 与 client_config_json 占位字段；V9 迁移先归档非默认旧值再删除列，避免升级时丢失历史数据
 - [x] 编辑界面协议/传输/安全层只读：入站编辑不暴露协议与传输修改，安全层编辑禁用；客户端入口协议/传输/安全层由关联入站派生，后端同时拒绝修改入站类型或迁移入口绑定
-- [ ] 后端 httpapi 按领域拆包（已先将路由注册拆分为 auth/system/node/subscription 四个文件；handler、请求模型和依赖仍在同一 package，后续再按领域拆文件，避免一次性迁移）
+- [ ] 后端 httpapi 按领域拆包（路由注册已拆分为 auth/system/node/subscription；托管配置事务和 TLS 证书处理已独立为 managed_config.go、tls_config.go，节点 CRUD 与 REALITY/客户端导出也已有独立文件；当前仍共用 httpapi package，后续再评估拆子 package 的依赖边界）
 - [ ] 生成报告持久化与历史查询
 - [ ] Trojan、Shadowsocks 与 sing-box 原生 JSON 订阅
 - [ ] sing-box 官方统计接口的节点级流量
