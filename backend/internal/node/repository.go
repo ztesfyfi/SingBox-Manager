@@ -73,7 +73,7 @@ func (r *Repository) saveInbound(ctx context.Context, v Inbound, expectedVersion
 	var incompatible int
 	if err=tx.QueryRowContext(ctx,`SELECT COUNT(*) FROM client_entries WHERE inbound_id=? AND (protocol<>? OR transport<>? OR security<>?)`,v.ID,v.Protocol,v.Transport,v.Security).Scan(&incompatible);err!=nil{return err}
 	if incompatible>0{return fmt.Errorf("inbound protocol, transport or security cannot change while linked client entries use the previous settings")}
-	_,err=tx.ExecContext(ctx,`INSERT INTO inbounds(id,name,protocol,transport,security,listen_address,listen_port,config_json,enabled,config_version,ipv6_only) VALUES(?,?,?,?,?,?,?,'{}',?,1,?)
+	_,err=tx.ExecContext(ctx,`INSERT INTO inbounds(id,name,protocol,transport,security,listen_address,listen_port,enabled,config_version,ipv6_only) VALUES(?,?,?,?,?,?,?,?,1,?)
 	ON CONFLICT(id) DO UPDATE SET name=excluded.name,protocol=excluded.protocol,transport=excluded.transport,security=excluded.security,listen_address=excluded.listen_address,listen_port=excluded.listen_port,enabled=excluded.enabled,ipv6_only=excluded.ipv6_only,config_version=inbounds.config_version+1,updated_at=CURRENT_TIMESTAMP`,
 		v.ID,v.Name,v.Protocol,v.Transport,v.Security,v.ListenAddress,v.ListenPort,boolInt(v.Enabled),boolInt(v.IPv6Only))
 	if err!=nil{return err}; return tx.Commit()
@@ -106,7 +106,7 @@ func (r *Repository) SaveEntry(ctx context.Context,v ClientEntry) error {
 	if err!=nil{return err};in.ListenPort=uint16(port);in.Enabled=enabled==1;in.IPv6Only=ipv6==1
 	if err=v.ValidateFor(in);err!=nil{return err}
 	categoryJSON,marshalErr:=json.Marshal(v.CategoryTags);if marshalErr!=nil{return marshalErr}
-	_,err=tx.ExecContext(ctx,`INSERT INTO client_entries(id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,client_config_json,template_id,fingerprint,enabled,sort_order,category_tags) VALUES(?,?,?,?,?,?,?,?, '{}',?,?,?,?,?)
+	_,err=tx.ExecContext(ctx,`INSERT INTO client_entries(id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,template_id,fingerprint,enabled,sort_order,category_tags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 	ON CONFLICT(id) DO UPDATE SET inbound_id=excluded.inbound_id,name=excluded.name,endpoint_host=excluded.endpoint_host,endpoint_port=excluded.endpoint_port,protocol=excluded.protocol,transport=excluded.transport,security=excluded.security,template_id=excluded.template_id,fingerprint=excluded.fingerprint,enabled=excluded.enabled,sort_order=excluded.sort_order,category_tags=excluded.category_tags,updated_at=CURRENT_TIMESTAMP`,
 		v.ID,v.InboundID,v.Name,v.EndpointHost,v.EndpointPort,v.Protocol,v.Transport,v.Security,v.TemplateID,v.Fingerprint,boolInt(v.Enabled),v.SortOrder,string(categoryJSON))
 	if err!=nil{return err};return tx.Commit()
@@ -212,7 +212,7 @@ func (r *Repository) SaveGeneratedBatch(ctx context.Context, entries []ClientEnt
 			if limit==0||counts[cat]>=limit{return fmt.Errorf("%s category limit reached while applying generated batch",cat)}
 		}
 		categoryJSON,err:=json.Marshal(entry.CategoryTags);if err!=nil{return err}
-		_,err=tx.ExecContext(ctx,`INSERT INTO client_entries(id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,client_config_json,template_id,fingerprint,enabled,sort_order,category_tags) VALUES(?,?,?,?,?,?,?,?, '{}',?,?,?,?,?)`,
+		_,err=tx.ExecContext(ctx,`INSERT INTO client_entries(id,inbound_id,name,endpoint_host,endpoint_port,protocol,transport,security,template_id,fingerprint,enabled,sort_order,category_tags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			entry.ID,entry.InboundID,entry.Name,entry.EndpointHost,entry.EndpointPort,entry.Protocol,entry.Transport,entry.Security,entry.TemplateID,entry.Fingerprint,1,entry.SortOrder,string(categoryJSON))
 		if err!=nil{return err}
 		plain,err:=json.Marshal(map[string]string{"uuid":uuids[index]});if err!=nil{return err}
