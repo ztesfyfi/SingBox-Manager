@@ -113,3 +113,14 @@ func validateSelectedEntries(ctx context.Context, repo *node.Repository, check c
 	}
 	return valid, failures, nil
 }
+
+
+// ApplyDisplayNames overlays subscription-local aliases without mutating persisted client entries.
+func ApplyDisplayNames(entries []ValidatedEntry, displayNames map[string]string) {
+	if len(displayNames) == 0 { return }
+	for index := range entries {
+		if name := strings.TrimSpace(displayNames[entries[index].Entry.ID]); name != "" {
+			entries[index].Entry.Name = name
+		}
+	}
+}
