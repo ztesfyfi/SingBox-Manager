@@ -40,6 +40,8 @@ func TestRemoteV2RaySubscriptionCreateRotateAndRevoke(t *testing.T) {
 	if err := repo.SaveEntrySecret(context.Background(), badEntry.ID, map[string]string{"uuid":"not-a-uuid"}); err != nil { t.Fatal(err) }
 	created:=perform(handler,http.MethodPost,"/api/v1/subscriptions",`{"name":"V2Ray phones","format":"v2ray-base64"}`,cookie)
 	if created.Code!=http.StatusCreated{t.Fatalf("create subscription=%d %s",created.Code,created.Body.String())}
+	selection:=perform(handler,http.MethodPut,"/api/v1/subscriptions/"+mustSubscriptionID(t,created.Body.Bytes())+"/entries",`{"mode":"selected","entry_ids":["sub-entry"],"display_names":{"sub-entry":"My Phone"}}`,cookie)
+	if selection.Code!=http.StatusOK { t.Fatalf("save subscription selection=%d %s",selection.Code,selection.Body.String()) }
 	var response struct{Token string `json:"token"`;URLPath string `json:"url_path"`}
 	if err:=json.Unmarshal(created.Body.Bytes(),&response);err!=nil{t.Fatal(err)}
 	if response.Token==""||response.URLPath!="/sub/"+response.Token{t.Fatalf("invalid one-time token response: %s",created.Body.String())}
@@ -51,6 +53,7 @@ func TestRemoteV2RaySubscriptionCreateRotateAndRevoke(t *testing.T) {
 	if feed.Header().Get("X-SingBox-Manager-Skipped-Entries")!="1" { t.Fatalf("skipped entry header=%q", feed.Header().Get("X-SingBox-Manager-Skipped-Entries")) }
 	decoded,err:=base64.StdEncoding.DecodeString(strings.TrimSpace(feed.Body.String()));if err!=nil{t.Fatal(err)}
 	if !strings.Contains(string(decoded),"vless://")||!strings.Contains(string(decoded),"security=tls")||!strings.Contains(string(decoded),"edge.example.com"){t.Fatalf("unexpected V2Ray feed: %s",decoded)}
+	if !strings.Contains(string(decoded),"My%20Phone") { t.Fatalf("subscription alias not applied: %s",decoded) }
 	listed:=perform(handler,http.MethodGet,"/api/v1/subscriptions","",cookie)
 	if listed.Code!=http.StatusOK||strings.Contains(listed.Body.String(),response.Token)||strings.Contains(listed.Body.String(),"token_hash"){t.Fatalf("subscription list exposed secret: %d %s",listed.Code,listed.Body.String())}
 	rotated:=perform(handler,http.MethodPost,"/api/v1/subscriptions/"+mustSubscriptionID(t,created.Body.Bytes())+"/rotate",`{}`,cookie)
