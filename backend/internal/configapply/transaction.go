@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -26,6 +28,8 @@ type Result struct {
 	AppliedAt time.Time `json:"applied_at"`
 	RolledBack bool `json:"rolled_back"`
 }
+
+const backupRetention = 10
 
 type Transaction struct { mu sync.Mutex; Validator Validator; Activator Activator; Health HealthChecker }
 
@@ -75,7 +79,11 @@ func(t *Transaction)Apply(ctx context.Context,path string,candidate []byte,expec
 	result.Stage = "health_check"
 	if err=t.Health.Healthy(ctx);err!=nil{rolled,rollbackErr:=t.rollback(ctx,path,result.BackupPath,result,info,fmt.Errorf("service health check failed: %w",err));return rolled,rollbackErr}
 	result.Stage = "applied"
-	result.AppliedAt=time.Now().UTC();return result,nil
+	result.AppliedAt=time.Now().UTC()
+	// Retention runs only after the new config is healthy. Never prune the
+	// backup created by this transaction; it remains the immediate recovery point.
+	_ = pruneBackups(dir, base, backupRetention, result.BackupPath)
+	return result,nil
 }
 
 func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result Result,originalInfo os.FileInfo,cause error)(Result,error){
@@ -108,3 +116,39 @@ func(t *Transaction)rollback(ctx context.Context,path,backupPath string,result R
 func verifyFile(path string,expected []byte)error{actual,err:=os.ReadFile(path);if err!=nil{return err};if digest(actual)!=digest(expected){return errors.New("backup checksum mismatch")};return nil}
 func digest(v []byte)string{sum:=sha256.Sum256(v);return hex.EncodeToString(sum[:])}
 func syncDir(path string)error{dir,err:=os.Open(path);if err!=nil{return err};defer dir.Close();return dir.Sync()}
+
+
+type backupFile struct {
+	path string
+	modTime time.Time
+}
+
+// pruneBackups keeps the newest limit backups for one config file. It is
+// deliberately best-effort: retention must never turn a healthy apply into
+// a failed transaction or remove the backup needed for immediate recovery.
+func pruneBackups(dir, base string, limit int, preserve string) error {
+	if limit < 1 { limit = 1 }
+	entries, err := os.ReadDir(dir)
+	if err != nil { return err }
+	prefix := base + ".backup-"
+	backups := make([]backupFile, 0)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) { continue }
+		path := filepath.Join(dir, entry.Name())
+		info, err := entry.Info()
+		if err != nil { return err }
+		if !info.Mode().IsRegular() { continue }
+		backups = append(backups, backupFile{path:path, modTime:info.ModTime()})
+	}
+	sort.Slice(backups, func(i,j int) bool {
+		if backups[i].modTime.Equal(backups[j].modTime) { return backups[i].path > backups[j].path }
+		return backups[i].modTime.After(backups[j].modTime)
+	})
+	kept := 0
+	for _, item := range backups {
+		if item.path == preserve { kept++; continue }
+		if kept < limit { kept++; continue }
+		if err := os.Remove(item.path); err != nil && !errors.Is(err, os.ErrNotExist) { return err }
+	}
+	return nil
+}
