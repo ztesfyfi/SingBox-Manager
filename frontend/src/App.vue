@@ -850,8 +850,8 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
               </el-radio-group>
               <template v-if="selectionMode === 'selected'">
                 <el-checkbox-group v-model="selectionDraft" class="selection-checks">
-                  <div v-for="entry in entries.filter(item => item.enabled)" :key="entry.id" class="selection-entry">
-                    <el-checkbox :value="entry.id">{{ entry.name }} · {{ entry.endpoint_host }}:{{ entry.endpoint_port }}</el-checkbox>
+                  <div v-for="entry in entries.filter(item => item.enabled || selectionDraft.includes(item.id))" :key="entry.id" class="selection-entry">
+                    <el-checkbox :value="entry.id">{{ entry.name }} · {{ entry.endpoint_host }}:{{ entry.endpoint_port }}{{ entry.enabled ? "" : " · 已停用（不会输出，重新启用后恢复）" }}</el-checkbox>
                   </div>
                 </el-checkbox-group>
                 <div class="selection-order">
