@@ -53,6 +53,9 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: npm install
+      - name: Test
+        working-directory: frontend
+        run: npm test -- --run
       - name: Build
         working-directory: frontend
         run: npm run build
