@@ -50,7 +50,7 @@ func TestRemoteV2RaySubscriptionCreateRotateAndRevoke(t *testing.T) {
 	if strings.Contains(storedHash,response.Token){t.Fatal("subscription token was stored in plaintext")}
 	feed:=perform(handler,http.MethodGet,response.URLPath,"",nil)
 	if feed.Code!=http.StatusOK{t.Fatalf("public feed=%d %s",feed.Code,feed.Body.String())}
-	if feed.Header().Get("X-SingBox-Manager-Skipped-Entries")!="1" { t.Fatalf("skipped entry header=%q", feed.Header().Get("X-SingBox-Manager-Skipped-Entries")) }
+	if feed.Header().Get("X-SingBox-Manager-Skipped-Entries")!="" { t.Fatalf("selected feed unexpectedly skipped an entry: %q", feed.Header().Get("X-SingBox-Manager-Skipped-Entries")) }
 	decoded,err:=base64.StdEncoding.DecodeString(strings.TrimSpace(feed.Body.String()));if err!=nil{t.Fatal(err)}
 	if !strings.Contains(string(decoded),"vless://")||!strings.Contains(string(decoded),"security=tls")||!strings.Contains(string(decoded),"edge.example.com"){t.Fatalf("unexpected V2Ray feed: %s",decoded)}
 	if !strings.Contains(string(decoded),"My%20Phone") { t.Fatalf("subscription alias not applied: %s",decoded) }
