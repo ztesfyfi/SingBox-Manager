@@ -111,4 +111,4 @@
 - [x] 抽离入口生成器设置、候选预览、批量应用逻辑至 `frontend/src/composables/useEntryGenerator.ts`，CI 通过。
 - [x] 抽离入站与客户端入口列表、表单、启停/编辑/删除和加载逻辑至 `frontend/src/composables/useNodes.ts`，前端构建、后端测试和编译均通过 CI。
 - [ ] 为拆出的 composables 增加单元测试与关键流程组件测试。
-- [ ] 将节点、订阅、生成器页面模板拆为独立 Vue 组件；订阅管理主体页已抽离为 `SubscriptionPage.vue`，节点范围/排序/别名弹窗独立为 `SubscriptionSelectionDialog.vue`，节点管理页及入站/客户端入口编辑弹窗独立为 `NodeManagementPage.vue`，App.vue 已缩减至 514 行；生成器模板仍待拆分。
+- [x] 将节点、订阅、生成器页面模板拆为独立 Vue 组件：`NodeManagementPage.vue`（含入站/客户端入口编辑弹窗）、`SubscriptionPage.vue`、`SubscriptionSelectionDialog.vue`、`EntryGeneratorPage.vue`；App.vue 已缩减至 483 行，页面状态与业务动作仍由 App/composables 统一协调。
