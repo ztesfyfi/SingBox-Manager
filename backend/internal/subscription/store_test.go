@@ -83,6 +83,14 @@ func TestValidateEntriesSkipsOnlyEntryWithInvalidUUID(t *testing.T) {
 	reversed, _, err := validateSelectedEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) { return "valid",nil }, []string{"entry-bad","entry-good"})
 	if err != nil { t.Fatal(err) }
 	if len(reversed)!=1 || reversed[0].Entry.ID!="entry-good" { t.Fatalf("selected ordering/filtering mismatch: %+v",reversed) }
+	if _,err:=db.Exec(`UPDATE client_entries SET enabled=0 WHERE id='entry-good'`);err!=nil{t.Fatal(err)}
+	disabled,_,err:=validateSelectedEntries(ctx,repo,func(_ context.Context,config []byte)(string,error){t.Fatal("disabled node must not be validated");return "",nil},[]string{"entry-good"})
+	if err!=nil{t.Fatal(err)}
+	if len(disabled)!=0{t.Fatalf("disabled selected node was emitted: %+v",disabled)}
+	if _,err:=db.Exec(`UPDATE client_entries SET enabled=1 WHERE id='entry-good'`);err!=nil{t.Fatal(err)}
+	restored,_,err:=validateSelectedEntries(ctx,repo,func(_ context.Context,config []byte)(string,error){return "valid",nil},[]string{"entry-good"})
+	if err!=nil{t.Fatal(err)}
+	if len(restored)!=1 || restored[0].Entry.ID!="entry-good" { t.Fatalf("re-enabled selected node did not return: %+v",restored) }
 	empty, _, err := validateSelectedEntries(ctx, repo, func(_ context.Context, config []byte) (string,error) {
 		t.Fatal("checker must not run for an empty selection")
 		return "", nil
@@ -127,6 +135,10 @@ func TestSubscriptionEntrySelectionPersistsOrderAndCanReturnToAll(t *testing.T) 
 	if err:=subStore.UseAllEntries(ctx,record.ID);err!=nil{t.Fatal(err)}
 	got,err=subStore.Get(ctx,record.ID);if err!=nil{t.Fatal(err)}
 	if got.EntriesMode!="all" || len(got.SelectedEntryIDs)!=0 || len(got.SelectedEntryNames)!=0 {t.Fatalf("all mode not restored: %+v",got)}
+	if err:=subStore.SetEntriesWithNames(ctx,record.ID,[]string{"entry-b","entry-a"},map[string]string{"entry-a":"Phone East"});err!=nil{t.Fatal(err)}
+	if _,err:=db.Exec(`DELETE FROM client_entries WHERE id='entry-b'`);err!=nil{t.Fatal(err)}
+	got,err=subStore.Get(ctx,record.ID);if err!=nil{t.Fatal(err)}
+	if len(got.SelectedEntryIDs)!=1 || got.SelectedEntryIDs[0]!="entry-a" || got.SelectedEntryNames["entry-a"]!="Phone East" { t.Fatalf("deleting a node did not cascade only its selection: %+v",got) }
 }
 
 func TestSubscriptionEntrySelectionRejectsUnknownAndDuplicateIDsAtomically(t *testing.T) {
