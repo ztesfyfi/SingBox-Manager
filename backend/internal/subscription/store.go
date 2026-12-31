@@ -145,7 +145,7 @@ func (s *Store) SetEntriesWithNames(ctx context.Context, id string, entryIDs []s
 		entryID = strings.TrimSpace(entryID)
 		displayName := strings.TrimSpace(displayNames[entryID])
 		if len(displayName) > 64 { return fmt.Errorf("subscription display name for entry %q exceeds 64 characters",entryID) }
-		if strings.ContainsAny(displayName, "\\r\\n\\x00") { return fmt.Errorf("subscription display name for entry %q contains invalid characters",entryID) }
+		if strings.ContainsAny(displayName, "\r\n\x00") { return fmt.Errorf("subscription display name for entry %q contains invalid characters",entryID) }
 		if _,err=tx.ExecContext(ctx,`INSERT INTO subscription_entries(subscription_id,entry_id,sort_order,display_name) VALUES(?,?,?,?)`,id,entryID,index,displayName);err!=nil{return err}
 	}
 	if _,err=tx.ExecContext(ctx,`UPDATE subscriptions SET entries_mode='selected',updated_at=CURRENT_TIMESTAMP WHERE id=?`,id);err!=nil{return err}
