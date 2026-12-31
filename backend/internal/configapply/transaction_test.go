@@ -3,7 +3,9 @@ package configapply
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"time"
 	"path/filepath"
 	"testing"
 )
@@ -89,4 +91,27 @@ func TestApplyCancellationDuringActivationStillRestoresAndReactivatesBackup(t *t
 	if readErr != nil { t.Fatal(readErr) }
 	if string(got) != string(old) { t.Fatalf("active config not restored after cancellation: %s", got) }
 	if !result.RolledBack || result.Stage != "rolled_back" || activationCalls != 2 { t.Fatalf("rollback did not complete: result=%#v activation calls=%d", result, activationCalls) }
+}
+
+
+func TestPruneBackupsKeepsLimitAndPreservesRecoveryPoint(t *testing.T) {
+	dir := t.TempDir()
+	paths := make([]string, 12)
+	baseTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range paths {
+		paths[i] = filepath.Join(dir, fmt.Sprintf("sing-box.json.backup-%02d", i))
+		if err := os.WriteFile(paths[i], []byte("backup"), 0600); err != nil { t.Fatal(err) }
+		stamp := baseTime.Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(paths[i], stamp, stamp); err != nil { t.Fatal(err) }
+	}
+	if err := pruneBackups(dir, "sing-box.json", 10, paths[0]); err != nil { t.Fatal(err) }
+	remaining := 0
+	for _, path := range paths {
+		_, err := os.Stat(path)
+		if err == nil { remaining++ } else if !os.IsNotExist(err) { t.Fatal(err) }
+	}
+	if remaining != 10 { t.Fatalf("remaining backups = %d, want 10", remaining) }
+	if _, err := os.Stat(paths[0]); err != nil { t.Fatalf("recovery point was pruned: %v", err) }
+	if _, err := os.Stat(paths[1]); !os.IsNotExist(err) { t.Fatalf("old non-preserved backup should be pruned, err=%v", err) }
+	if _, err := os.Stat(paths[11]); err != nil { t.Fatalf("newest backup was pruned: %v", err) }
 }
