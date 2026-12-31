@@ -145,8 +145,11 @@ func pruneBackups(dir, base string, limit int, preserve string) error {
 		return backups[i].modTime.After(backups[j].modTime)
 	})
 	kept := 0
+	preserveExists := false
+	for _, item := range backups { if item.path == preserve { preserveExists = true; break } }
+	if preserveExists { kept = 1 }
 	for _, item := range backups {
-		if item.path == preserve { kept++; continue }
+		if item.path == preserve { continue }
 		if kept < limit { kept++; continue }
 		if err := os.Remove(item.path); err != nil && !errors.Is(err, os.ErrNotExist) { return err }
 	}
