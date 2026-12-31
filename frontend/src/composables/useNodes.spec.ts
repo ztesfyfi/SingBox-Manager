@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useNodes } from './useNodes'
 
@@ -9,6 +9,10 @@ vi.mock('element-plus', () => ({
 
 describe('useNodes', () => {
   const request = vi.fn()
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
 
   beforeEach(() => {
     vi.clearAllMocks()
