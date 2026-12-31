@@ -3,10 +3,13 @@ interface InboundRecord {
   id: string
   name: string
   protocol: string
+  transport: string
   security: string
   listen_address: string
   listen_port: number
+  ipv6_only: boolean
   enabled: boolean
+  config_version: number
 }
 interface EntryRecord {
   id: string
@@ -16,6 +19,9 @@ interface EntryRecord {
   endpoint_port: number
   security: string
   enabled: boolean
+  fingerprint: string
+  sort_order: number
+  category_tags?: string[]
 }
 defineProps<{
   inbounds: InboundRecord[]
