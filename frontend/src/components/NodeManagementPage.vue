@@ -17,7 +17,7 @@ interface EntryRecord {
   security: string
   enabled: boolean
 }
-const props = defineProps<{
+defineProps<{
   inbounds: InboundRecord[]
   entries: EntryRecord[]
   nodesLoading: boolean
