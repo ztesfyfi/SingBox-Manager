@@ -108,5 +108,5 @@
 
 ## 前端结构拆分
 - [x] 抽离订阅状态、创建/轮换/撤销、节点筛选/排序/别名保存逻辑至 `frontend/src/composables/useSubscriptions.ts`，CI 通过。
-- [x] 抽离入口生成器设置、候选预览、批量应用逻辑至 `frontend/src/composables/useEntryGenerator.ts`，当前 CI 验证中。\n- [ ] 继续抽离节点/入站管理逻辑，保持现有交互不变。
+- [x] 抽离入口生成器设置、候选预览、批量应用逻辑至 `frontend/src/composables/useEntryGenerator.ts`，当前 CI 验证中。\n- [x] 抽离入站与客户端入口列表、表单、启停/编辑/删除和加载逻辑至 `frontend/src/composables/useNodes.ts`；当前 CI 验证中。
 - [ ] 为拆出的 composables 增加单元测试与关键流程组件测试。
