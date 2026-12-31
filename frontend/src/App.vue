@@ -32,6 +32,7 @@ interface SubscriptionRecord {
   expires_at?: string
   entries_mode?: 'all' | 'selected'
   selected_entry_ids?: string[]
+  selected_entry_names?: Record<string, string>
 }
 interface InboundRecord {
   id: string
@@ -67,6 +68,7 @@ const selectionBusy = ref(false)
 const selectionTarget = ref<SubscriptionRecord | null>(null)
 const selectionMode = ref<'all' | 'selected'>('all')
 const selectionDraft = ref<string[]>([])
+const selectionNames = ref<Record<string, string>>({})
 const issuedToken = ref('')
 const issuedURL = ref('')
 const inbounds = ref<InboundRecord[]>([])
@@ -523,6 +525,7 @@ function openSubscriptionSelection(record: SubscriptionRecord) {
   selectionDraft.value = record.entries_mode === 'selected'
     ? [...(record.selected_entry_ids || [])]
     : entries.value.filter(entry => entry.enabled).sort((a, b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id)).map(entry => entry.id)
+  selectionNames.value = { ...(record.selected_entry_names || {}) }
   selectionDialog.value = true
 }
 
@@ -543,11 +546,12 @@ async function saveSubscriptionSelection() {
     const result = await request('/api/v1/subscriptions/' + selectionTarget.value.id + '/entries', {
       mode: selectionMode.value,
       entry_ids: selectionMode.value === 'selected' ? selectionDraft.value : [],
+      display_names: selectionMode.value === 'selected' ? Object.fromEntries(selectionDraft.value.map(id => [id, (selectionNames.value[id] || '').trim()]).filter(([, name]) => name)) : {},
     }, 'PUT')
     const updated = result.subscription as SubscriptionRecord
     subscriptions.value = subscriptions.value.map(item => item.id === updated.id ? updated : item)
     selectionDialog.value = false
-    ElMessage.success('订阅节点范围与顺序已保存')
+    ElMessage.success('订阅节点范围、顺序和显示名称已保存')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '保存订阅节点选择失败')
   } finally {
@@ -854,7 +858,7 @@ onUnmounted(() => { if (metricsTimer !== undefined) window.clearInterval(metrics
                   <strong>订阅输出顺序</strong>
                   <p v-if="selectionDraft.length === 0" class="action-note">尚未选择节点；保存后该订阅不会输出任何节点。</p>
                   <div v-for="(id, index) in selectionDraft" :key="id" class="selection-entry">
-                    <span>{{ index + 1 }}. {{ entries.find(item => item.id === id)?.name || id }}</span>
+                    <div class="selection-alias"><span>{{ index + 1 }}. {{ entries.find(item => item.id === id)?.name || id }}</span><el-input v-model="selectionNames[id]" size="small" maxlength="64" clearable placeholder="订阅显示名称（留空使用原名称）" /></div>
                     <span>
                       <el-button link :disabled="index === 0" @click="moveSelectedEntry(id, -1)">上移</el-button>
                       <el-button link :disabled="index === selectionDraft.length - 1" @click="moveSelectedEntry(id, 1)">下移</el-button>
