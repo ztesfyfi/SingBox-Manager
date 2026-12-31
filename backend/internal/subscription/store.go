@@ -19,6 +19,7 @@ type Record struct {
 	Enabled bool `json:"enabled"`
 	EntriesMode string `json:"entries_mode"`
 	SelectedEntryIDs []string `json:"selected_entry_ids"`
+	SelectedEntryNames map[string]string `json:"selected_entry_names"`
 	ExpiresAt *string `json:"expires_at,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
@@ -109,17 +110,23 @@ func (s *Store) Revoke(ctx context.Context,id string) error {
 func (s *Store) loadSelection(ctx context.Context, record *Record) error {
 	if record.EntriesMode == "" { record.EntriesMode = "all" }
 	record.SelectedEntryIDs = []string{}
+	record.SelectedEntryNames = map[string]string{}
 	if record.EntriesMode != "selected" { return nil }
-	rows, err := s.DB.QueryContext(ctx, `SELECT entry_id FROM subscription_entries WHERE subscription_id=? ORDER BY sort_order,entry_id`, record.ID)
+	rows, err := s.DB.QueryContext(ctx, `SELECT entry_id,display_name FROM subscription_entries WHERE subscription_id=? ORDER BY sort_order,entry_id`, record.ID)
 	if err != nil { return err }
 	defer rows.Close()
-	for rows.Next() { var id string; if err := rows.Scan(&id); err != nil { return err }; record.SelectedEntryIDs = append(record.SelectedEntryIDs,id) }
+	for rows.Next() { var id, displayName string; if err := rows.Scan(&id,&displayName); err != nil { return err }; record.SelectedEntryIDs = append(record.SelectedEntryIDs,id); if displayName != "" { record.SelectedEntryNames[id] = displayName } }
 	return rows.Err()
 }
 
 // SetEntries replaces a subscription's selected client entries atomically.
 // An empty selection is allowed but intentionally produces an unavailable subscription.
 func (s *Store) SetEntries(ctx context.Context, id string, entryIDs []string) error {
+	return s.SetEntriesWithNames(ctx,id,entryIDs,nil)
+}
+
+// SetEntriesWithNames atomically persists the selected order and optional stable display aliases.
+func (s *Store) SetEntriesWithNames(ctx context.Context, id string, entryIDs []string, displayNames map[string]string) error {
 	tx, err := s.DB.BeginTx(ctx,nil); if err != nil { return err }; defer tx.Rollback()
 	var exists int
 	if err=tx.QueryRowContext(ctx,`SELECT COUNT(*) FROM subscriptions WHERE id=? AND enabled=1`,id).Scan(&exists);err!=nil{return err}
@@ -135,7 +142,11 @@ func (s *Store) SetEntries(ctx context.Context, id string, entryIDs []string) er
 	}
 	if _,err=tx.ExecContext(ctx,`DELETE FROM subscription_entries WHERE subscription_id=?`,id);err!=nil{return err}
 	for index,entryID:=range entryIDs {
-		if _,err=tx.ExecContext(ctx,`INSERT INTO subscription_entries(subscription_id,entry_id,sort_order) VALUES(?,?,?)`,id,strings.TrimSpace(entryID),index);err!=nil{return err}
+		entryID = strings.TrimSpace(entryID)
+		displayName := strings.TrimSpace(displayNames[entryID])
+		if len(displayName) > 64 { return fmt.Errorf("subscription display name for entry %q exceeds 64 characters",entryID) }
+		if strings.ContainsAny(displayName, "\\r\\n\\x00") { return fmt.Errorf("subscription display name for entry %q contains invalid characters",entryID) }
+		if _,err=tx.ExecContext(ctx,`INSERT INTO subscription_entries(subscription_id,entry_id,sort_order,display_name) VALUES(?,?,?,?)`,id,entryID,index,displayName);err!=nil{return err}
 	}
 	if _,err=tx.ExecContext(ctx,`UPDATE subscriptions SET entries_mode='selected',updated_at=CURRENT_TIMESTAMP WHERE id=?`,id);err!=nil{return err}
 	return tx.Commit()
